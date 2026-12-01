@@ -6,8 +6,8 @@ window.ONEHIVE_CONFIG = {
   searchPlaceholder: "Play Hive & Seek… file, person, email subject, chat",
 
   // From Entra admin center > App registrations > OneHive > Overview
-  clientId: "PASTE-APPLICATION-CLIENT-ID-HERE",
-  tenantId: "PASTE-DIRECTORY-TENANT-ID-HERE",
+  clientId: "501e41c8-f538-4fbe-aa95-71273ae42823",
+  tenantId: "2cc319ea-c91f-4964-92a2-807a20ffe7b6",
 
   // Must match the SPA redirect URI registered in Entra (origin + this path)
   redirectPath: "/redirect.html",
