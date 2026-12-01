@@ -5,13 +5,23 @@
   "description": "OneHive: Hive & Seek for Microsoft 365 shared files",
   "type": "module",
   "scripts": {
-    "test": "node tests/model.test.mjs && node tests/collect.test.mjs && node tests/desktop-auth.test.mjs",
-    "web": "node scripts/serve.mjs",
-    "tauri": "tauri",
-    "dev": "tauri dev",
-    "build": "tauri build"
+    "test": "node --import tsx --test test/*.test.ts",
+    "dev": "vite",
+    "build": "tsc -p . && vite build",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-opener": "^2.7.3",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
+    "lucide": "^1.85.0"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2"
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
   }
 }

@@ -1,0 +1,100 @@
+// A full refresh against a fake Microsoft Graph: every collector, link matching, merging,
+// the incremental OneDrive scan, and gone-missing detection.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { refreshAll } from "../src/collect";
+import { setTokenProvider } from "../src/graph";
+import type { Config } from "../src/config";
+
+type Handler = (url: string, opts: RequestInit) => unknown;
+const J = (o: unknown, status = 200) => ({ ok: status < 400, status, headers: new Headers(), json: async () => o }) as unknown as Response;
+
+function decodeShare(url: string): string {
+  const enc = url.split("/")[2].slice(2).replace(/_/g, "/").replace(/-/g, "+");
+  return Buffer.from(enc, "base64").toString();
+}
+
+const graph: Handler = (u, opts) => {
+  if (u.includes("/me?$select")) return { id: "ME", displayName: "Me Person", mail: "me@c.com", userPrincipalName: "me@c.com" };
+  if (u.includes("/me/drive?$select")) return { id: "MYDRIVE", webUrl: "https://c-my.sharepoint.com/personal/me_c_com/Documents" };
+  if (u.endsWith("/search/query")) {
+    const body = JSON.parse(String(opts.body));
+    assert.match(body.requests[0].query.queryString, /SharedWithUsersOWSUSER:"me@c.com"/);
+    return { value: [{ hitsContainers: [{ moreResultsAvailable: false, hits: [
+      { resource: { id: "S1", name: "Plan.docx", webUrl: "https://c.sharepoint.com/sites/Ops/Shared Documents/Plan.docx", parentReference: { driveId: "OPS" }, createdBy: { user: { displayName: "Ann", email: "ann@c.com" } }, lastModifiedDateTime: "2026-11-20T00:00:00Z",
+        listItem: { fields: { sharedWithDetails: '{"i:0#.f|membership|me@c.com":{"DateTime":"/Date(1764000000000)/","LoginName":"i:0#.f|membership|bob@c.com"}}', siteTitle: "Operations" } } } },
+    ] }] }] };
+  }
+  if (u.includes("/insights/shared") || u.includes("/drive/sharedWithMe")) return [{ error: { code: "Gone", message: "retired" } }, 410];
+  if (u.includes("/me/drive/root/delta")) {
+    assert.equal((opts.headers as Record<string, string>).Prefer, "hierarchicalsharing");
+    return { value: [
+      { id: "R", root: {} },
+      { id: "M1", name: "Mine.xlsx", webUrl: "https://c-my.sharepoint.com/personal/me_c_com/Documents/Mine.xlsx", file: {}, shared: { scope: "users", sharedDateTime: "2026-11-25T00:00:00Z" }, parentReference: { path: "/drive/root:/Clients" } },
+      { id: "M2", name: "Private.docx", webUrl: "x", file: {} },
+    ], "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=abc" };
+  }
+  if (u.endsWith("/$batch")) {
+    const reqs: { id: string; url: string }[] = JSON.parse(String(opts.body)).requests;
+    return { responses: reqs.map((r) => {
+      if (r.url.includes("/permissions")) return { id: r.id, status: 200, body: { value: [{ roles: ["owner"] }, { roles: ["read"], link: { scope: "anonymous", type: "view" } }, { roles: ["write"], grantedToV2: { user: { displayName: "Carl" } } }] } };
+      if (r.url.startsWith("/chats/")) return { id: r.id, status: 200, body: { value: [{ messageType: "message", createdDateTime: "2026-11-29T10:00:00Z", from: { user: { id: "U2", displayName: "Dana" } },
+        attachments: [{ contentType: "reference", contentUrl: "https://c.sharepoint.com/sites/Ops/Shared Documents/Plan.docx", name: "Plan.docx" }], body: { content: "<p>see attached</p>" } }] } };
+      if (r.url.startsWith("/shares/")) {
+        const orig = decodeShare(r.url);
+        if (orig.includes("Plan.docx")) return { id: r.id, status: 200, body: { id: "S1", name: "Plan.docx", webUrl: "https://c.sharepoint.com/sites/Ops/Shared Documents/Plan.docx", parentReference: { driveId: "OPS" } } };
+        return { id: r.id, status: 200, body: { id: "S9", name: "Specs.pdf", webUrl: "https://c.sharepoint.com/sites/Eng/Shared Documents/Specs.pdf", parentReference: { driveId: "ENG" } } };
+      }
+      return { id: r.id, status: 404, body: {} };
+    }) };
+  }
+  if (u.includes("/me/messages") && u.includes("hasAttachments")) return { value: [{ id: "E2", subject: "Invoice", from: { emailAddress: { name: "Vendor", address: "v@x.com" } }, receivedDateTime: "2026-11-28T00:00:00Z", webLink: "https://outlook/E2",
+    attachments: [{ id: "a1", name: "Invoice.pdf", size: 120000, contentType: "application/pdf", isInline: false }, { id: "a2", name: "logo.png", size: 3000, contentType: "image/png", isInline: true }] }] };
+  if (u.includes("/me/messages")) return { value: [{ id: "E1", subject: "Specs", from: { emailAddress: { name: "Eve", address: "eve@c.com" } }, receivedDateTime: "2026-11-30T00:00:00Z", webLink: "https://outlook/E1",
+    body: { content: '<a href="https://c.sharepoint.com/:b:/s/Eng/EabcdefghijklmnopqrstuvwXYZ">the specs</a>' } }] };
+  if (u.includes("/me/chats")) return { value: [{ id: "C1", topic: null, webUrl: "https://teams/C1", members: [{ userId: "ME", displayName: "Me" }, { userId: "U2", displayName: "Dana" }] }] };
+  return [{ error: { code: "NotMocked", message: u } }, 404];
+};
+
+let handler: Handler = graph;
+globalThis.fetch = (async (url: string | URL, opts: RequestInit = {}) => {
+  const r = handler(decodeURIComponent(String(url)), opts);
+  return Array.isArray(r) ? J(r[0], r[1] as number) : J(r);
+}) as typeof fetch;
+setTokenProvider(async () => "tok");
+
+const cfg: Config = {
+  appName: "OneHive", tagline: "", searchPlaceholder: "", clientId: "x", tenantId: "y",
+  emailLookbackDays: 30, maxEmails: 100, scanTeamsChats: true, maxChats: 10, maxSharedByMePermissionChecks: 50, resolveLinksLimit: 50,
+};
+
+test("a full refresh finds, matches and merges files from every source", async () => {
+  const snap = await refreshAll(cfg, "acc1");
+  const by = (n: string) => snap.records.find((r) => r.name === n)!;
+  assert.equal(snap.warnings.length, 0);
+  assert.equal(snap.records.length, 4);
+  assert.deepEqual([...by("Plan.docx").sources].sort(), ["Shared with me", "Teams chat"]);
+  assert.ok(by("Plan.docx").people.some((p) => p.email === "bob@c.com"), "sharer comes from SharedWithDetails");
+  assert.deepEqual(by("Specs.pdf").sources, ["Email link"]);
+  assert.equal(by("Mine.xlsx").direction, "out");
+  assert.equal(by("Mine.xlsx").access.length, 2);
+  assert.equal(by("Mine.xlsx").access[0].risk, "high");
+  assert.equal(by("Mine.xlsx").location, "My OneDrive › Clients");
+  assert.ok(by("Invoice.pdf"));
+  assert.ok(!snap.records.some((r) => r.name === "logo.png"), "inline signature images are skipped");
+});
+
+test("the next refresh is incremental and notices files that stopped being shared", async () => {
+  handler = (u, opts) => {
+    if (u.endsWith("/search/query")) return { value: [{ hitsContainers: [{ moreResultsAvailable: false, hits: [] }] }] };
+    if (u.includes("/me/chats")) return { value: [] };
+    if (u.includes("/me/drive/root/delta")) {
+      assert.ok(u.includes("token=abc"), "uses the saved delta link");
+      return { value: [], "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=def" };
+    }
+    return graph(u, opts);
+  };
+  const snap = await refreshAll(cfg, "acc1");
+  assert.equal(snap.records.find((r) => r.name === "Plan.docx")?.gone, true);
+  assert.ok(snap.records.find((r) => r.name === "Mine.xlsx"), "shared-by-me items are kept from the saved scan");
+});

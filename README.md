@@ -36,7 +36,7 @@ Every push to `main` builds a new version (0.1.*build number*) and publishes it 
 The app registration (client ID `501e41c8-…`) needs these:
 1. **Authentication > Add a platform > Mobile and desktop applications**, with the redirect URI `http://localhost`. The desktop app signs in through this redirect, the same way HDS does.
 2. **API permissions** (Microsoft Graph, delegated): `User.Read`, `Files.Read.All`, `Sites.Read.All`, `Mail.Read`, `Chat.Read`. Then click **Grant admin consent**.
-3. Optional: keep the **Single-page application** redirect `http://localhost:5173/redirect.html` if you also want the browser/dev version.
+3. The old **Single-page application** redirect (`http://localhost:5173/redirect.html`) is no longer used. You can delete it.
 
 No Azure subscription, hosting or client secret is needed.
 
@@ -52,21 +52,20 @@ Push to `main` and wait about 10 minutes. GitHub Actions runs the tests, builds 
 
 ---
 
-## Web / development version
+## Development
 
-The same UI also runs in a browser, which is handy for quick UI work:
+OneHive is built the same way as HDS: **TypeScript + Vite** for the UI, and **Tauri (Rust)** for the Windows app.
 
-```bash
-npm run web        # or: python -m http.server 5173 --directory web
-```
-Open **http://localhost:5173/?demo** to try it with sample data, or sign in. The browser version uses the SPA redirect above.
-
-To run the desktop app from source, install the [Tauri prerequisites](https://tauri.app/start/prerequisites/) (Rust and WebView2), then:
 ```bash
 npm install
-npm run dev        # desktop app
-npm run build      # installers in src-tauri/target/release/bundle/
+npm run dev          # UI in a browser at http://localhost:1420 (use ?demo for sample data; sign-in needs the app)
+npm run tauri dev    # the desktop app, with hot reload (needs the Tauri prerequisites: Rust + WebView2)
+npm test             # unit tests (node:test, like HDS)
+npm run build        # strict type-check + production bundle
+npm run tauri build  # Windows installers in src-tauri/target/release/bundle/
 ```
+
+Settings (app name, Entra IDs, scan limits) are in `src/config.ts`.
 
 ---
 
@@ -98,26 +97,26 @@ Why not just call `sharedWithMe`? Microsoft deprecated `/me/drive/sharedWithMe` 
 - Teams **channel** posts aren't scanned (channel files already live in team sites you belong to). Only chats are.
 - Search results depend on Microsoft's search index, which can lag a few minutes behind a brand-new share.
 
-## Tests
-
-```bash
-npm test   # parsing/merging, a full refresh against a mocked Microsoft Graph, and desktop sign-in
-```
-
 ## Files
 
 ```
-web/                  the app (HTML/CSS/JS), used by both the desktop and web versions
-  config.js           ← settings (app name, Entra IDs, scan limits)
-  js/app.js           UI
-  js/collect.js       Microsoft Graph collectors + refresh
-  js/model.js         parsing, merging, gone-detection (no network)
-  js/graph.js         Graph client: retries, paging, $batch, search
-  js/auth.js          sign-in: desktop (desktop-auth.js) or browser (MSAL.js)
-  js/desktop-auth.js  desktop sign-in: browser + loopback redirect, PKCE (like HDS)
-  js/desktop.js       desktop bridge: open links, version, auto-update dialog
-  vendor/             MSAL.js, Tauri JS API (MIT/Apache)
+index.html            app shell
+src/
+  main.ts             UI: cards, ribbon, list, start-up
+  config.ts           settings (app name, Entra IDs, scan limits)
+  types.ts            shared data shapes
+  collect.ts          Microsoft Graph collectors + refresh
+  model.ts            parsing, merging, gone-detection (no network)
+  graph.ts            Graph client: retries, paging, $batch, search
+  auth.ts             sign-in wiring
+  desktop-auth.ts     sign-in: system browser + loopback redirect + PKCE (like HDS)
+  desktop.ts          desktop bridge: open links, version, update dialog
+  icons.ts            Lucide icons (same set as HDS)
+  store.ts            on-PC storage (IndexedDB)
+  demo.ts             sample data
+  styles.css          Hive theme, light + dark (same tokens as HDS)
+public/               logo, favicon
 src-tauri/            desktop shell (Rust): sign-in listener, updater, single instance
-.github/workflows/    build + publish installer and update on every push to main
-tests/                npm test
+test/                 npm test
+.github/workflows/    test, build, sign and publish on every push to main
 ```
