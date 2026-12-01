@@ -1,5 +1,5 @@
 #!/bin/bash
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/web"
 echo "Starting OneHive at http://localhost:5173  (close this window to stop)"
 (sleep 1 && open "http://localhost:5173") &
 if command -v python3 >/dev/null; then python3 -m http.server 5173

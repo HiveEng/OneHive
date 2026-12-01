@@ -1,4 +1,9 @@
-// Microsoft sign-in via MSAL.js (loaded globally as `msal` from vendor/).
+// Microsoft sign-in.
+//  - Desktop app (Tauri): system browser + loopback redirect, like HDS (see desktop-auth.js).
+//  - Web/dev version in a browser: MSAL.js (loaded globally as `msal` from vendor/).
+import { isDesktop, authIO } from "./desktop.js";
+import { DesktopAuth } from "./desktop-auth.js";
+
 export const SCOPES = [
   "User.Read",
   "Files.Read.All",
@@ -8,6 +13,7 @@ export const SCOPES = [
 ];
 
 let pca = null;
+let desk = null;
 
 export function isConfigured(cfg) {
   return cfg.clientId && !cfg.clientId.startsWith("PASTE") &&
@@ -15,6 +21,10 @@ export function isConfigured(cfg) {
 }
 
 export async function initAuth(cfg) {
+  if (isDesktop) {
+    desk = new DesktopAuth(cfg, authIO);
+    return desk.account();
+  }
   pca = new msal.PublicClientApplication({
     auth: {
       clientId: cfg.clientId,
@@ -33,6 +43,7 @@ export async function initAuth(cfg) {
 }
 
 export async function signIn() {
+  if (desk) return desk.signIn();
   try {
     const r = await pca.loginPopup({ scopes: SCOPES, prompt: "select_account" });
     pca.setActiveAccount(r.account);
@@ -48,11 +59,13 @@ export async function signIn() {
 }
 
 export async function signOut() {
+  if (desk) { desk.signOut(); location.reload(); return; }
   const account = pca.getActiveAccount();
   await pca.logoutPopup({ account }).catch(() => pca.logoutRedirect({ account }));
 }
 
 export async function getToken() {
+  if (desk) return desk.getToken();
   const account = pca.getActiveAccount();
   if (!account) throw new Error("Not signed in");
   try {

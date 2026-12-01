@@ -41,8 +41,8 @@ globalThis.fetch = async (url, opts={}) => {
   if (u.includes("/me/chats")) return J({value:[{id:"C1",topic:null,webUrl:"https://teams/C1",members:[{userId:"ME",displayName:"Me"},{userId:"U2",displayName:"Dana"}]}]});
   return J({error:{code:"NotMocked",message:u}},404);
 };
-const { initAuth } = await import("../js/auth.js");
-const { refreshAll } = await import("../js/collect.js");
+const { initAuth } = await import("../web/js/auth.js");
+const { refreshAll } = await import("../web/js/collect.js");
 const cfg = { clientId:"x", tenantId:"y", redirectPath:"/redirect.html", emailLookbackDays:30, maxEmails:100, scanTeamsChats:true, maxChats:10, maxSharedByMePermissionChecks:50, resolveLinksLimit:50 };
 await initAuth(cfg);
 const snap = await refreshAll(cfg, "acc1", ()=>{});

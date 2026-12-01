@@ -1,5 +1,5 @@
 @echo off
-cd /d "%~dp0"
+cd /d "%~dp0web"
 echo Starting OneHive at http://localhost:5173  (close this window to stop)
 start "" http://localhost:5173
 where py >nul 2>nul && (py -m http.server 5173 & goto :eof)

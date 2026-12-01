@@ -4,6 +4,7 @@ import * as store from "./store.js";
 import { SOURCES, KIND_LABELS, matchesQuery, personKey } from "./model.js";
 import { demoSnapshot } from "./demo.js";
 import { icon } from "./icons.js";
+import { isDesktop, routeLinks, startUpdateChecks, checkForUpdates, onUpdateState, showPendingUpdate, appVersion } from "./desktop.js";
 
 const cfg = window.ONEHIVE_CONFIG;
 const $ = (id) => document.getElementById(id);
@@ -21,6 +22,8 @@ const S = {
   user: { pins: {}, notes: {}, dismissed: {} },
   editing: null,
   busy: false,
+  version: "",
+  update: null,
 };
 
 const VIEWS = [
@@ -115,8 +118,14 @@ function renderAccount() {
   el.innerHTML = `<button class="avatar ${demo ? "demo" : ""}" id="avatarBtn" title="${esc(name)}">${demo ? icon("sparkles", 15) : esc(initials(name))}</button>
     <div class="menu" id="acctMenu" hidden>
       <div class="who"><b>${esc(name)}</b><small>${esc(sub)}</small></div>
+      ${isDesktop ? `<button id="updatesBtn">${icon("refresh-cw", 16)} Check for updates</button>` : ""}
       <button id="signOutBtn">${icon(demo ? "x" : "log-out", 16)} ${demo ? "Exit demo" : "Sign out"}</button>
+      ${S.version ? `<div class="menu-foot muted">OneHive ${esc(S.version)}</div>` : ""}
     </div>`;
+  if ($("updatesBtn")) $("updatesBtn").onclick = async () => {
+    $("acctMenu").hidden = true; toast("Checking for updates…");
+    const msg = await checkForUpdates({ manual: true }); if (msg) toast(msg);
+  };
   $("avatarBtn").onclick = (e) => { e.stopPropagation(); $("acctMenu").hidden = !$("acctMenu").hidden; };
   $("signOutBtn").onclick = async () => {
     if (demo) { location.href = location.pathname; return; }
@@ -248,9 +257,12 @@ function renderStatus() {
   $("statusText").textContent = !S.mode ? "Not signed in"
     : S.busy ? (S.statusMsg || "Refreshing…")
     : `${label}: ${n.toLocaleString()} ${n === 1 ? "item" : "items"}${S.q ? ` matching “${S.q}”` : ""}`;
-  $("statusRight").innerHTML = snap
-    ? `${snap.demo ? '<span class="badge">Sample data</span>' : ""}<span>Updated ${esc(rel(snap.refreshedAt))}</span>`
-    : "";
+  $("statusRight").innerHTML =
+    (S.update ? `<button class="update-chip" id="updateChip" title="Install OneHive ${esc(S.update.version)}">${icon("download", 13)} Update available</button>` : "")
+    + (snap && snap.demo ? '<span class="badge">Sample data</span>' : "")
+    + (snap ? `<span>Updated ${esc(rel(snap.refreshedAt))}</span>` : "")
+    + (S.version ? `<span class="version">v${esc(S.version)}</span>` : "");
+  if ($("updateChip")) $("updateChip").onclick = showPendingUpdate;
   const w = (snap && snap.warnings) || [];
   const box = $("warnings");
   box.hidden = !w.length;
@@ -284,7 +296,7 @@ function showWelcome() {
     <div class="tagline">Hive &amp; Seek for Microsoft 365</div>
     <p>Every file shared with you, and by you, from OneDrive, SharePoint, Outlook and Teams, in one place.</p>
     <div class="cards">
-      <button class="card" id="signInBtn" ${configured ? "" : "disabled"}><span>${icon("log-in", 20)}</span><b>Sign in with Microsoft</b><small>Use your Hive Engineering account</small></button>
+      <button class="card" id="signInBtn" ${configured ? "" : "disabled"}><span>${icon("log-in", 20)}</span><b>Sign in with Microsoft</b><small>${isDesktop ? "Opens your browser to sign in" : "Use your Hive Engineering account"}</small></button>
       <button class="card c-cyan" id="demoBtn"><span>${icon("sparkles", 20)}</span><b>Try it with sample data</b><small>No sign-in needed</small></button>
     </div>
     ${configured ? "" : `<div class="setup-box"><b>One step left:</b> register the app in Microsoft Entra and paste the
@@ -299,6 +311,7 @@ function showWelcome() {
   </div>`;
   $("signInBtn").onclick = async () => {
     if (!configured) return;
+    if (isDesktop) toast("Finish signing in in your browser, then come back here");
     try { const acc = await signIn(); if (acc) await startLive(acc); }
     catch (e) { toast("Sign-in failed: " + (e.errorCode || e.message)); }
   };
@@ -434,6 +447,13 @@ async function boot() {
   setTheme(document.documentElement.classList.contains("dark"));
   $("themeBtn").onclick = () => setTheme(!document.documentElement.classList.contains("dark"));
   wire();
+  if (isDesktop) {
+    document.body.classList.add("desktop");
+    routeLinks();
+    onUpdateState((u) => { S.update = u; renderStatus(); });
+    appVersion().then((v) => { S.version = v; renderStatus(); renderAccount(); }).catch(() => {});
+    startUpdateChecks();
+  }
   if (new URLSearchParams(location.search).has("demo")) return startDemo();
   if (!isConfigured(cfg)) return showWelcome();
   try {

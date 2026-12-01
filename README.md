@@ -13,63 +13,60 @@ The same file showing up in several places (shared + emailed + posted in Teams) 
 
 It also tracks files that are **gone missing**. When someone stops sharing a file with you, OneHive keeps a record of it under *Gone missing* instead of letting it disappear without a trace.
 
-**Privacy:** OneHive is a static web page that runs in your browser and signs in as you. It only *reads* (all permissions are read-only), never downloads file contents, and stores its index, pins and notes only in your browser (IndexedDB). It has no server.
+**Privacy:** OneHive runs on your own PC (a desktop app, like HDS) and signs in as you. It only *reads* (all permissions are read-only), never downloads file contents, and stores its index, pins and notes only on your PC. It has no server.
 
 ---
 
-## 1. Try it first (no setup)
+## Install (desktop app)
 
-```bash
-cd onehive
-python3 -m http.server 5173
-```
-Open **http://localhost:5173/?demo** to explore it with sample data.
+Download **OneHive-Setup.exe** from the [latest release](../../releases/tag/latest) and run it. It installs for your Windows account only, so no admin rights are needed. IT can use **OneHive.msi** instead.
 
-> No Python? Use `npx serve -l 5173` instead. On Windows you can also double-click `start-windows.bat`, and on macOS `start-mac.command`.
+The installer isn't code-signed yet. If Windows shows "Windows protected your PC", choose **More info**, then **Run anyway**.
+
+Sign-in opens your normal browser, so passwords, MFA and passkeys never pass through OneHive. You sign in once per computer.
+
+### Updates
+Every push to `main` builds a new version (0.1.*build number*) and publishes it as the `latest` release. Installed copies check for updates shortly after they start and every 4 hours while open. When there's a new version, they show **An update is available · Update now**. If you choose **Later**, an **Update available** button stays in the status bar. **Check for updates** is also in the account menu (top right). Pins, notes and settings are kept across updates.
 
 ---
 
-## 2. Register the app in Microsoft Entra (about 5 minutes)
+## One-time setup (admin)
 
-1. Go to **https://entra.microsoft.com**, then **Applications › App registrations › New registration**.
-2. Fill in:
-   - **Name:** `OneHive`
-   - **Supported account types:** *Accounts in this organizational directory only (single tenant)*
-   - **Redirect URI:** platform **Single-page application (SPA)**, value `http://localhost:5173/redirect.html`
-3. Click **Register**. On the **Overview** page, copy:
-   - **Application (client) ID**
-   - **Directory (tenant) ID**
-4. Go to **API permissions › Add a permission › Microsoft Graph › Delegated permissions** and add:
+### Microsoft Entra
+The app registration (client ID `501e41c8-…`) needs these:
+1. **Authentication > Add a platform > Mobile and desktop applications**, with the redirect URI `http://localhost`. The desktop app signs in through this redirect, the same way HDS does.
+2. **API permissions** (Microsoft Graph, delegated): `User.Read`, `Files.Read.All`, `Sites.Read.All`, `Mail.Read`, `Chat.Read`. Then click **Grant admin consent**.
+3. Optional: keep the **Single-page application** redirect `http://localhost:5173/redirect.html` if you also want the browser/dev version.
 
-   | Permission | Why |
-   |---|---|
-   | `User.Read` | Sign you in and read your name/email |
-   | `Files.Read.All` | Read files shared with you, and sharing info on your own files |
-   | `Sites.Read.All` | Search SharePoint for items shared with you |
-   | `Mail.Read` | Find file links and attachments in your email (metadata only) |
-   | `Chat.Read` | Find files shared in your Teams chats |
+No Azure subscription, hosting or client secret is needed.
 
-5. Optional, but recommended if you're an admin: click **Grant admin consent for <your org>**. Otherwise each person sees a consent prompt the first time they sign in. Whether users can consent on their own depends on your tenant's user-consent settings.
+### GitHub (auto-update signing)
+Updates are signed, so installed copies only accept builds that come from you.
+- Add a repository secret named **`TAURI_SIGNING_PRIVATE_KEY`** (Settings > Secrets and variables > Actions) whose value is the contents of the OneHive signing key file. The key has no password.
+- Keep a backup of that key somewhere safe, such as a password manager. If it's lost, installed copies can't verify new builds and everyone has to reinstall once by hand.
+- The public half of the key is already in `src-tauri/tauri.conf.json`.
+- Auto-update downloads from this repo's releases, so the releases must be downloadable without a GitHub login. That means the repository has to be **public**, like HDS.
 
-> Don't want email or Teams scanning? Leave out `Mail.Read` / `Chat.Read`. OneHive will show a "couldn't be fully read" note for that source and keep working. To silence the Teams note, set `scanTeamsChats: false` in `config.js`.
+### Making a release
+Push to `main` and wait about 10 minutes. GitHub Actions runs the tests, builds the installer, and replaces the `latest` release. Everyone gets the update prompt. Tag `v1.2.3` if you want a permanent, named release as well.
 
-## 3. Configure
+---
 
-Open `config.js` and paste in your IDs:
+## Web / development version
 
-```js
-clientId: "00000000-0000-0000-0000-000000000000",
-tenantId: "00000000-0000-0000-0000-000000000000",
-```
-
-The name, tagline and search placeholder are set in the same file (`appName`, `tagline`, `searchPlaceholder`). Scan limits (email lookback days, number of chats, and so on) are there too.
-
-## 4. Run
+The same UI also runs in a browser, which is handy for quick UI work:
 
 ```bash
-python3 -m http.server 5173
+npm run web        # or: python -m http.server 5173 --directory web
 ```
-Open **http://localhost:5173** and click **Sign in with Microsoft**. The first scan of a large OneDrive can take a minute. After that, refreshes are incremental and fast. OneHive refreshes itself automatically when the data is more than 30 minutes old.
+Open **http://localhost:5173/?demo** to try it with sample data, or sign in. The browser version uses the SPA redirect above.
+
+To run the desktop app from source, install the [Tauri prerequisites](https://tauri.app/start/prerequisites/) (Rust and WebView2), then:
+```bash
+npm install
+npm run dev        # desktop app
+npm run build      # installers in src-tauri/target/release/bundle/
+```
 
 ---
 
@@ -81,15 +78,6 @@ Open **http://localhost:5173** and click **Sign in with Microsoft**. The first s
 - **☆ Pin** keeps important files at the top. **✎ Note** adds a private note (it's searchable).
 - **Export CSV** downloads whatever you're currently looking at.
 - **Light / dark theme:** use the moon/sun button in the top bar. Your choice is remembered; the first time, OneHive follows your Windows setting.
-
----
-
-## Rolling it out to your team
-
-Host the folder on any static host (Azure Static Web Apps, an internal IIS/nginx server, SharePoint is **not** suitable). Then:
-1. Add the hosted address as another **SPA redirect URI** in the app registration, e.g. `https://onehive.yourcompany.com/redirect.html`.
-2. Grant admin consent so people aren't prompted.
-3. Each person signs in as themselves and sees only what they already have access to.
 
 ---
 
@@ -113,25 +101,23 @@ Why not just call `sharedWithMe`? Microsoft deprecated `/me/drive/sharedWithMe` 
 ## Tests
 
 ```bash
-node tests/model.test.mjs     # parsing, merging, gone-detection
-node tests/collect.test.mjs   # full refresh against a mocked Microsoft Graph
+npm test   # parsing/merging, a full refresh against a mocked Microsoft Graph, and desktop sign-in
 ```
 
 ## Files
 
 ```
-index.html        app shell
-styles.css        Hive Engineering theme; same design tokens as HDS (light + dark)
-config.js         ← your settings
-redirect.html     sign-in landing page (required by MSAL.js v5)
-js/app.js         UI
-js/collect.js     Graph collectors + refresh orchestration
-js/model.js       parsing, merging, gone-detection (no network)
-js/graph.js       Graph client: retries, paging, $batch, search
-js/auth.js        Microsoft sign-in (MSAL.js)
-js/store.js       IndexedDB storage
-js/demo.js        sample data
-js/icons.js       Lucide icons (same set as HDS)
-assets/           Hive Engineering logo, icon, favicon
-vendor/           MSAL.js 5.30.0 (Microsoft, MIT licence)
+web/                  the app (HTML/CSS/JS), used by both the desktop and web versions
+  config.js           ← settings (app name, Entra IDs, scan limits)
+  js/app.js           UI
+  js/collect.js       Microsoft Graph collectors + refresh
+  js/model.js         parsing, merging, gone-detection (no network)
+  js/graph.js         Graph client: retries, paging, $batch, search
+  js/auth.js          sign-in: desktop (desktop-auth.js) or browser (MSAL.js)
+  js/desktop-auth.js  desktop sign-in: browser + loopback redirect, PKCE (like HDS)
+  js/desktop.js       desktop bridge: open links, version, auto-update dialog
+  vendor/             MSAL.js, Tauri JS API (MIT/Apache)
+src-tauri/            desktop shell (Rust): sign-in listener, updater, single instance
+.github/workflows/    build + publish installer and update on every push to main
+tests/                npm test
 ```

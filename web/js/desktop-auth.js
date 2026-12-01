@@ -1,0 +1,128 @@
+// Microsoft 365 sign-in for the desktop app: authorization code + PKCE with a loopback redirect,
+// the same approach HDS uses. The system browser does the sign-in (passwords, MFA and passkeys
+// never pass through OneHive); a one-shot listener on 127.0.0.1 catches the answer.
+// Everything that touches the OS is injected (io) so this runs in tests too.
+
+export const BASE_SCOPES = "openid profile email offline_access";
+export const GRAPH_SCOPES = [
+  "User.Read", "Files.Read.All", "Sites.Read.All", "Mail.Read", "Chat.Read",
+].map((s) => `https://graph.microsoft.com/${s}`).join(" ");
+
+const b64url = (b) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+export function decodeJwt(t) {
+  const p = String(t || "").split(".")[1] || "";
+  const bin = atob(p.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((p.length + 3) % 4));
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+}
+
+export class DesktopAuth {
+  /**
+   * @param {{clientId:string, tenantId:string}} cfg
+   * @param {{listen():Promise<number>, wait(secs:number):Promise<string>, openUrl(u:string):Promise<void>,
+   *          postForm(url:string, body:string):Promise<string>, store:Storage, now?:()=>number, random?:(n:number)=>Uint8Array}} io
+   */
+  constructor(cfg, io) {
+    this.cfg = cfg; this.io = io;
+    this.key = `onehive.ms.${cfg.tenantId}.${cfg.clientId}`;
+    this.access = null; // { token, exp } — memory only
+    this.pending = null;
+  }
+  get base() { return `https://login.microsoftonline.com/${encodeURIComponent(this.cfg.tenantId)}/oauth2/v2.0`; }
+  now() { return (this.io.now || Date.now)(); }
+  rand(n) { return this.io.random ? this.io.random(n) : crypto.getRandomValues(new Uint8Array(n)); }
+  load() { try { return JSON.parse(this.io.store.getItem(this.key) || "null"); } catch { return null; } }
+
+  /** The signed-in account in the same shape the app uses for MSAL accounts. */
+  account() {
+    const s = this.load();
+    return s ? { homeAccountId: s.id, name: s.name, username: s.email } : null;
+  }
+
+  signOut() { this.io.store.removeItem(this.key); this.access = null; }
+
+  /** Turn a token response into a saved session (refresh token + profile) and a cached access token. */
+  accept(text, oldRefresh) {
+    let j;
+    try { j = JSON.parse(text); } catch { throw new Error("Microsoft sign-in sent an unexpected answer"); }
+    if (j.error) {
+      throw Object.assign(new Error(`Microsoft sign-in failed: ${(j.error_description || j.error).split("\r\n")[0]}`),
+        { code: j.error, description: j.error_description || "" });
+    }
+    const prev = this.load();
+    let profile = prev ? { id: prev.id, name: prev.name, email: prev.email } : null;
+    if (j.id_token) {
+      const c = decodeJwt(j.id_token);
+      if (/^[0-9a-f-]{36}$/i.test(this.cfg.tenantId) && c.tid && String(c.tid).toLowerCase() !== this.cfg.tenantId.toLowerCase()) {
+        throw new Error("Sign in with your Hive Engineering work account (that account belongs to another organization)");
+      }
+      const email = String(c.preferred_username || c.email || c.upn || "").toLowerCase();
+      profile = { id: `${c.oid || email}.${c.tid || ""}`, name: String(c.name || email), email };
+    }
+    if (!profile) throw new Error("Microsoft sign-in did not say who you are; sign in again");
+    const saved = { ...profile, refreshToken: j.refresh_token || oldRefresh || "" };
+    this.io.store.setItem(this.key, JSON.stringify(saved));
+    if (j.access_token) this.access = { token: j.access_token, exp: this.now() + Number(j.expires_in || 3600) * 1000 };
+    return saved;
+  }
+
+  /** Open the system browser, sign in, and return the account. */
+  async signIn() {
+    const scope = `${BASE_SCOPES} ${GRAPH_SCOPES}`;
+    const verifier = b64url(this.rand(32));
+    const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+    const state = b64url(this.rand(16));
+    const port = await this.io.listen();
+    const redirect = `http://localhost:${port}`;
+    const q = new URLSearchParams({
+      client_id: this.cfg.clientId, response_type: "code", redirect_uri: redirect, response_mode: "query",
+      scope, code_challenge: challenge, code_challenge_method: "S256", state, prompt: "select_account",
+    });
+    const back = this.io.wait(300);
+    await this.io.openUrl(`${this.base}/authorize?${q}`);
+    const r = new URLSearchParams(await back);
+    if (r.get("error")) {
+      throw new Error(r.get("error") === "access_denied" ? "Sign-in was cancelled" : `Microsoft sign-in failed: ${r.get("error_description") || r.get("error")}`);
+    }
+    if (r.get("state") !== state) throw new Error("Sign-in answer did not match the request; try again");
+    const body = new URLSearchParams({
+      client_id: this.cfg.clientId, grant_type: "authorization_code", code: r.get("code") || "",
+      redirect_uri: redirect, code_verifier: verifier, scope,
+    });
+    this.accept(await this.io.postForm(`${this.base}/token`, body.toString()));
+    return this.account();
+  }
+
+  /** A Microsoft Graph access token: cached, refreshed silently, or (when needed) a fresh browser sign-in. */
+  getToken() {
+    if (this.access && this.access.exp - 5 * 60_000 > this.now()) return Promise.resolve(this.access.token);
+    if (this.pending) return this.pending;
+    const run = async () => {
+      const s = this.load();
+      if (s && s.refreshToken) {
+        try {
+          const body = new URLSearchParams({
+            client_id: this.cfg.clientId, grant_type: "refresh_token", refresh_token: s.refreshToken,
+            scope: `${BASE_SCOPES} ${GRAPH_SCOPES}`,
+          });
+          this.accept(await this.io.postForm(`${this.base}/token`, body.toString()), s.refreshToken);
+          if (this.access) return this.access.token;
+        } catch (e) {
+          const code = e.code || "";
+          const desc = e.description || "";
+          if (/AADSTS65001|AADSTS90094|AADSTS90008/.test(desc)) {
+            throw new Error("OneHive needs permission to read your files. Ask your Microsoft 365 admin to grant consent for OneHive.");
+          }
+          if (code && !/invalid_grant|interaction_required|consent_required|login_required/.test(code)) throw e;
+          if (!code) throw e; // offline or similar: don't pop a browser window
+          /* expired or revoked: sign in again below */
+        }
+      }
+      await this.signIn();
+      if (!this.access) throw new Error("Microsoft did not grant access to your files");
+      return this.access.token;
+    };
+    this.pending = run().finally(() => { this.pending = null; });
+    return this.pending;
+  }
+}

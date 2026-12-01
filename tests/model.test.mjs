@@ -1,4 +1,4 @@
-import * as m from "../js/model.js";
+import * as m from "../web/js/model.js";
 import assert from "node:assert";
 const html = `<p>See <a href="https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fcontoso.sharepoint.com%2F%3Aw%3A%2Fr%2Fsites%2FFin%2FShared%2520Documents%2FBudget.docx&data=x">Budget doc</a>
  and https://contoso-my.sharepoint.com/:x:/g/personal/jane_contoso_com/EabcDEFghijklmnopQRSTuvw. Logo <img src="https://contoso.sharepoint.com/SiteAssets/logo.png">

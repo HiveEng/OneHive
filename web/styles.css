@@ -244,6 +244,28 @@ main { overflow: auto; min-height: 0; }
 :root.dark .toast { background: #f4f5f5; color: var(--hive-ink); }
 .toast.show { opacity: 1; transform: translateX(-50%); }
 
+/* ---------- Dialogs (same look as HDS) ---------- */
+.modal-back { position: fixed; inset: 0; background: rgba(13,13,13,.45); backdrop-filter: blur(2px); display: grid; place-items: center; z-index: 60; }
+.modal { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 20px 22px; width: min(460px, 92vw); box-shadow: var(--shadow-2), 0 24px 60px rgba(13,13,13,.3); display: flex; flex-direction: column; gap: 10px; }
+.modal h2 { margin: 0 0 2px; font-size: 15px; font-weight: 600; }
+.modal p { margin: 0; }
+.modal .small { font-size: 12px; }
+.modal-head { display: flex; gap: 12px; align-items: center; }
+.modal-icon { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-soft); color: var(--hive-grey); flex: none; }
+:root.dark .modal-icon { color: var(--hive-lime); }
+.modal .notes { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; max-height: 180px; overflow: auto; }
+.modal .bar { height: 8px; border-radius: 8px; background: var(--hover); overflow: hidden; }
+.modal .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--hive-lime), var(--hive-cyan)); border-radius: 8px; transition: width .2s; }
+.modal-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.modal-buttons button { display: inline-flex; align-items: center; gap: 6px; }
+.modal-buttons button:not(.primary) { border-color: var(--border-strong); }
+.modal-buttons button:disabled { opacity: .5; cursor: progress; }
+
+/* Update chip in the status bar */
+.update-chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 999px; background: var(--hive-lime); color: var(--hive-ink); font-weight: 600; font-size: 11.5px; border: 0; }
+.update-chip:hover { background: var(--hive-lime); filter: brightness(1.06); }
+.version { font-variant-numeric: tabular-nums; }
+
 @media (max-width: 760px) {
   #appbar { grid-template-columns: 1fr auto; height: auto; row-gap: 6px; padding: 7px 10px; }
   .search { grid-column: 1 / -1; grid-row: 2; width: 100%; }
@@ -253,3 +275,4 @@ main { overflow: auto; min-height: 0; }
   .actions { grid-column: 2; opacity: 1; }
   .ctx .cw.who { display: none; }
 }
+.menu-foot { padding: 6px 10px 2px; font-size: 11px; border-top: 1px solid var(--border); margin-top: 4px; }

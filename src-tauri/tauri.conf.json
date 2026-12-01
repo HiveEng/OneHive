@@ -1,0 +1,64 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "OneHive",
+  "mainBinaryName": "OneHive",
+  "version": "0.1.0",
+  "identifier": "com.hiveeng.onehive",
+  "build": {
+    "frontendDist": "../web"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "OneHive",
+        "width": 1360,
+        "height": 880,
+        "minWidth": 720,
+        "minHeight": 480,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis",
+      "msi"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "publisher": "Hive Engineering",
+    "copyright": "Hive Engineering",
+    "shortDescription": "OneHive: every file shared with you, and by you, in Microsoft 365",
+    "longDescription": "OneHive by Hive Engineering: Hive & Seek for files shared in OneDrive, SharePoint, Outlook and Teams.",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      },
+      "wix": {
+        "upgradeCode": "1dfe6c09-6803-4083-8ed0-9bfa201fb478"
+      }
+    },
+    "createUpdaterArtifacts": false
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdCREVFQkQzNUMxRUU5MDMKUldRRDZSNWMwK3ZlZTMzcVNucW5MbDZPdndaQkVRVjZvVmJhM2k2cEpYczNXNUYzS3ZJQWZLT1AK",
+      "endpoints": [
+        "https://github.com/HiveEng/OneHive/releases/download/latest/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}
