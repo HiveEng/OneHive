@@ -27,13 +27,12 @@
       </svg>
       <span class="name" id="appName">One<b>Hive</b></span>
     </div>
-    <nav id="tasks" role="tablist" aria-label="Views"></nav>
+    <label class="search" id="searchWrap">
+      <span class="search-icon" data-icon="search"></span>
+      <input id="q" type="search" autocomplete="off" spellcheck="false" aria-label="Search">
+      <kbd>/</kbd>
+    </label>
     <div class="appbar-right">
-      <label class="search" id="searchWrap">
-        <span class="search-icon" data-icon="search"></span>
-        <input id="q" type="search" autocomplete="off" spellcheck="false" aria-label="Search">
-        <kbd>/</kbd>
-      </label>
       <button class="icon-btn" id="themeBtn" title="Switch light / dark theme"></button>
       <div class="account" id="account"></div>
     </div>
@@ -44,7 +43,10 @@
       <div class="rgroup">
         <div class="rgroup-body">
           <div class="rstack fields">
+            <label><span data-icon="layers"></span>Category <select id="fCategory" aria-label="Category"></select></label>
             <label><span data-icon="user"></span>Person <select id="fPerson"></select></label>
+          </div>
+          <div class="rstack fields">
             <label><span data-icon="file-text"></span>Type <select id="fKind"></select></label>
             <label><span data-icon="calendar"></span>When
               <select id="fRange">
@@ -64,7 +66,7 @@
       <div class="rgroup">
         <div class="rgroup-body">
           <div class="rstack fields">
-            <label><span data-icon="layers"></span>Group by
+            <label><span data-icon="folder-open"></span>Group by
               <select id="fGroup">
                 <option value="date">Date</option>
                 <option value="person">Person</option>

@@ -143,10 +143,10 @@ function renderTiles() {
 
 function renderTabs() {
   const recs = (S.snapshot && S.snapshot.records) || [];
-  $("tasks").innerHTML = VIEWS.map(([v, label]) => {
+  $("fCategory").innerHTML = VIEWS.map(([v, label]) => {
     const c = recs.filter((r) => inView(r, v)).length;
-    const alert = (v === "open" || v === "gone") && c > 0 && S.view !== v;
-    return `<button class="task ${S.view === v ? "active" : ""} ${alert ? "alert" : ""}" role="tab" data-view="${v}" aria-selected="${S.view === v}">${esc(label)}<span class="c">${c}</span></button>`;
+    const flag = (v === "open" || v === "gone") && c > 0 ? " ⚠" : "";
+    return `<option value="${v}" ${S.view === v ? "selected" : ""}>${esc(label)} (${c})${flag}</option>`;
   }).join("");
 }
 
@@ -388,9 +388,8 @@ function wire() {
     if (v === "new") { S.view = "in"; S.range = "7"; $("fRange").value = "7"; } else S.view = v;
     S.limit = 200; renderTabs(); renderTiles(); renderList();
     $("main").scrollTop = 0;
-    const t = document.querySelector(`#tasks .task[data-view="${S.view}"]`); if (t) t.scrollIntoView({ block: "nearest", inline: "nearest" });
   };
-  $("tasks").addEventListener("click", (e) => { const b = e.target.closest("[data-view]"); if (b) setView(b.dataset.view); });
+  $("fCategory").addEventListener("change", (e) => setView(e.target.value));
   $("tiles").addEventListener("click", (e) => { const b = e.target.closest("[data-view]"); if (b) setView(b.dataset.view); });
   const bind = (id, key, persist) => $(id).addEventListener("change", (e) => {
     S[key] = e.target.value; S.limit = 200; renderList();
@@ -398,8 +397,8 @@ function wire() {
   });
   bind("fPerson", "person"); bind("fKind", "kind"); bind("fRange", "range"); bind("fGroup", "group", true); bind("fSort", "sort", true);
   $("clearFilters").onclick = () => {
-    Object.assign(S, { person: "", kind: "", range: "", q: "" });
-    $("q").value = ""; $("fRange").value = ""; renderFilterOptions(); renderList(); toast("Filters cleared");
+    Object.assign(S, { person: "", kind: "", range: "", q: "", view: "all" });
+    $("q").value = ""; $("fRange").value = ""; renderFilterOptions(); renderTabs(); renderTiles(); renderList(); toast("Filters cleared");
   };
   $("refreshBtn").onclick = refresh;
   $("exportBtn").onclick = exportCsv;

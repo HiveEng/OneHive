@@ -76,7 +76,7 @@ Open **http://localhost:5173** and click **Sign in with Microsoft**. The first s
 ## Using it
 
 - **`/`** jumps to search. Search matches file names, people, email subjects, chat names, locations and your notes. Use several words to narrow results (`priya budget`).
-- **Tabs and tiles:** Everything · Shared with me · Shared by me · From email · From Teams · Pinned · Open links · Gone missing.
+- **Category** (ribbon dropdown, or click a summary tile): Everything · Shared with me · Shared by me · Email · Teams · Pinned · Open links · Gone missing.
 - **Group by** date, person, where it came from, or file type. **Filter** by person, type and time range.
 - **☆ Pin** keeps important files at the top. **✎ Note** adds a private note (it's searchable).
 - **Export CSV** downloads whatever you're currently looking at.
