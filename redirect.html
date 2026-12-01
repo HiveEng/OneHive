@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Signing in…</title>
+  <script src="vendor/msal-redirect-bridge.min.js"></script>
+</head>
+<body style="font-family: system-ui, sans-serif; color:#555; padding:2rem">
+  Signing you in to OneHive…
+  <script>
+    msalRedirectBridge.broadcastResponseToMainFrame().catch(function (e) {
+      document.body.textContent = "Sign-in could not complete: " + (e && e.message ? e.message : e);
+    });
+  </script>
+</body>
+</html>

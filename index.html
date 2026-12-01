@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OneHive</title>
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js"></script>
+  <script src="vendor/msal-browser.min.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img class="logo" src="assets/hive-logo.png" alt="Hive Engineering">
+      <span class="divider" aria-hidden="true"></span>
+      <div>
+        <div class="app-name" id="appName">OneHive</div>
+        <div class="tagline" id="tagline"></div>
+      </div>
+    </div>
+    <div class="search-wrap" id="searchWrap" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <input id="q" type="search" autocomplete="off" spellcheck="false" aria-label="Search">
+      <kbd>/</kbd>
+    </div>
+    <div class="account" id="account"></div>
+  </header>
+
+  <main id="main">
+    <section id="welcome" class="welcome" hidden></section>
+
+    <section id="workspace" hidden>
+      <div class="status-line">
+        <span id="refreshedAt"></span>
+        <div class="status-actions">
+          <button class="btn ghost" id="exportBtn" title="Download the current list as CSV">Export CSV</button>
+          <button class="btn primary" id="refreshBtn">Refresh</button>
+        </div>
+      </div>
+      <div id="progress" class="progress" hidden></div>
+      <details id="warnings" class="warnings" hidden><summary></summary><ul></ul></details>
+
+      <div class="tiles" id="tiles"></div>
+
+      <nav class="tabs" id="tabs" role="tablist"></nav>
+
+      <div class="filters">
+        <label>Person <select id="fPerson"></select></label>
+        <label>Type <select id="fKind"></select></label>
+        <label>When
+          <select id="fRange">
+            <option value="">Any time</option>
+            <option value="1">Last 24 hours</option>
+            <option value="7">Last 7 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="90">Last 90 days</option>
+            <option value="365">Last year</option>
+          </select>
+        </label>
+        <label>Group by
+          <select id="fGroup">
+            <option value="date">Date</option>
+            <option value="person">Person</option>
+            <option value="source">Where it came from</option>
+            <option value="kind">File type</option>
+            <option value="none">No grouping</option>
+          </select>
+        </label>
+        <label>Sort
+          <select id="fSort">
+            <option value="new">Newest first</option>
+            <option value="old">Oldest first</option>
+            <option value="name">Name A–Z</option>
+          </select>
+        </label>
+        <button class="btn link" id="clearFilters">Clear</button>
+      </div>
+
+      <div id="count" class="count"></div>
+      <div id="list" class="list"></div>
+      <div id="more" class="more"></div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
