@@ -80,6 +80,7 @@ Open **http://localhost:5173** and click **Sign in with Microsoft**. The first s
 - **Group by** date, person, where it came from, or file type. **Filter** by person, type and time range.
 - **☆ Pin** keeps important files at the top. **✎ Note** adds a private note (it's searchable).
 - **Export CSV** downloads whatever you're currently looking at.
+- **Light / dark theme:** use the moon/sun button in the top bar. Your choice is remembered; the first time, OneHive follows your Windows setting.
 
 ---
 
@@ -120,7 +121,7 @@ node tests/collect.test.mjs   # full refresh against a mocked Microsoft Graph
 
 ```
 index.html        app shell
-styles.css        Hive Engineering theme (colour tokens at the top)
+styles.css        Hive Engineering theme; same design tokens as HDS (light + dark)
 config.js         ← your settings
 redirect.html     sign-in landing page (required by MSAL.js v5)
 js/app.js         UI
@@ -130,6 +131,7 @@ js/graph.js       Graph client: retries, paging, $batch, search
 js/auth.js        Microsoft sign-in (MSAL.js)
 js/store.js       IndexedDB storage
 js/demo.js        sample data
+js/icons.js       Lucide icons (same set as HDS)
 assets/           Hive Engineering logo, icon, favicon
 vendor/           MSAL.js 5.30.0 (Microsoft, MIT licence)
 ```

@@ -3,7 +3,7 @@
 window.ONEHIVE_CONFIG = {
   appName: "OneHive",
   tagline: "Hive & Seek for everything shared with you, and by you.",
-  searchPlaceholder: "Play Hive & Seek… file, person, email subject, chat",
+  searchPlaceholder: "Play Hive & Seek…",
 
   // From Entra admin center > App registrations > OneHive > Overview
   clientId: "501e41c8-f538-4fbe-aa95-71273ae42823",

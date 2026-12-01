@@ -3,6 +3,7 @@ import { refreshAll } from "./collect.js";
 import * as store from "./store.js";
 import { SOURCES, KIND_LABELS, matchesQuery, personKey } from "./model.js";
 import { demoSnapshot } from "./demo.js";
+import { icon } from "./icons.js";
 
 const cfg = window.ONEHIVE_CONFIG;
 const $ = (id) => document.getElementById(id);
@@ -26,22 +27,16 @@ const VIEWS = [
   ["all", "Everything"],
   ["in", "Shared with me"],
   ["out", "Shared by me"],
-  ["email", "From email"],
-  ["teams", "From Teams"],
+  ["email", "Email"],
+  ["teams", "Teams"],
   ["pinned", "Pinned"],
   ["open", "Open links"],
   ["gone", "Gone missing"],
 ];
 
 const ICON = {
-  pin: '<svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.5 6 .8-4.4 4.2 1.1 6L12 16.6 6.7 19.5l1.1-6L3.4 9.3l6-.8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
-  pinOn: '<svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.5 6 .8-4.4 4.2 1.1 6L12 16.6 6.7 19.5l1.1-6L3.4 9.3l6-.8z" fill="currentColor"/></svg>',
-  note: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z M14 6l4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
-  copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>',
-  hide: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
-  mail: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 7l9 6 9-6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>',
-  chat: '<svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
-  share: '<svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="6" r="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.2 11l7.6-3.8M8.2 13l7.6 3.8" stroke="currentColor" stroke-width="1.8"/></svg>',
+  pin: icon("star", 17), note: icon("pencil", 16), copy: icon("copy", 16), hide: icon("x", 17),
+  mail: icon("mail", 13), chat: icon("message-square", 13), share: icon("share-2", 13),
 };
 const KIND_LETTER = { word: "W", excel: "X", powerpoint: "P", pdf: "PDF", onenote: "N", loop: "L", image: "IMG", video: "VID", archive: "ZIP", text: "TXT", folder: "▤", other: "•" };
 
@@ -107,40 +102,51 @@ function filtered() {
 }
 
 // ---------- rendering ----------
+function initials(name) {
+  const parts = String(name || "").replace(/\(.*?\)/g, "").trim().split(/[\s@._-]+/).filter(Boolean);
+  return ((parts[0] || "?")[0] + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
+}
 function renderAccount() {
   const el = $("account");
   if (!S.mode) { el.innerHTML = ""; return; }
-  const me = S.snapshot && S.snapshot.me;
-  const name = S.mode === "demo" ? "Demo mode" : (S.account && (S.account.name || S.account.username)) || (me && me.name) || "";
-  const sub = S.mode === "demo" ? "sample data" : (S.account && S.account.username) || "";
-  el.innerHTML = `<div class="who">${esc(name)}<small>${esc(sub)}</small></div>
-    <button class="btn dark" id="signOutBtn">${S.mode === "demo" ? "Exit demo" : "Sign out"}</button>`;
+  const demo = S.mode === "demo";
+  const name = demo ? "Demo mode" : (S.account && (S.account.name || S.account.username)) || "";
+  const sub = demo ? "Showing sample data" : (S.account && S.account.username) || "";
+  el.innerHTML = `<button class="avatar ${demo ? "demo" : ""}" id="avatarBtn" title="${esc(name)}">${demo ? icon("sparkles", 15) : esc(initials(name))}</button>
+    <div class="menu" id="acctMenu" hidden>
+      <div class="who"><b>${esc(name)}</b><small>${esc(sub)}</small></div>
+      <button id="signOutBtn">${icon(demo ? "x" : "log-out", 16)} ${demo ? "Exit demo" : "Sign out"}</button>
+    </div>`;
+  $("avatarBtn").onclick = (e) => { e.stopPropagation(); $("acctMenu").hidden = !$("acctMenu").hidden; };
   $("signOutBtn").onclick = async () => {
-    if (S.mode === "demo") { location.href = location.pathname; return; }
+    if (demo) { location.href = location.pathname; return; }
     await signOut();
   };
 }
+document.addEventListener("click", (e) => { const m = $("acctMenu"); if (m && !m.hidden && !e.target.closest(".account")) m.hidden = true; });
 
 function renderTiles() {
   const recs = (S.snapshot && S.snapshot.records) || [];
   const live = recs.filter((r) => !r.gone && !S.user.dismissed[r.key]);
   const week = Date.now() - 7 * 864e5;
+  const open = live.filter(isRisky).length;
   const tiles = [
-    ["in", live.filter((r) => inView(r, "in")).length, "Shared with me"],
-    ["out", live.filter((r) => inView(r, "out")).length, "Shared by me"],
-    ["new", live.filter((r) => r.date && new Date(r.date) >= week && r.direction !== "out").length, "New to you this week"],
-    ["open", live.filter(isRisky).length, "Open links (anyone / org-wide)", "risk"],
-    ["gone", recs.filter((r) => r.gone && !S.user.dismissed[r.key]).length, "Gone missing"],
+    ["in", "inbox", "", live.filter((r) => inView(r, "in")).length, "Shared with me"],
+    ["out", "send", "c-cyan", live.filter((r) => inView(r, "out")).length, "Shared by me"],
+    ["new", "sparkles", "c-yellow", live.filter((r) => r.date && new Date(r.date) >= week && r.direction !== "out").length, "New to you this week"],
+    ["open", "link", "c-danger", open, "Open links (anyone / org)"],
+    ["gone", "eye-off", "c-grey", recs.filter((r) => r.gone && !S.user.dismissed[r.key]).length, "Gone missing"],
   ];
-  $("tiles").innerHTML = tiles.map(([v, n, l, cls]) =>
-    `<button class="tile ${cls || ""}" data-view="${v}"><div class="n">${n}</div><div class="l">${esc(l)}</div></button>`).join("");
+  $("tiles").innerHTML = tiles.map(([v, ic, cls, n, l]) =>
+    `<button class="card ${cls} ${S.view === v ? "selected" : ""}" data-view="${v}"><span>${icon(ic, 20)}</span><b class="${v === "open" && n ? "hot" : ""}">${n}</b><small>${esc(l)}</small></button>`).join("");
 }
 
 function renderTabs() {
   const recs = (S.snapshot && S.snapshot.records) || [];
-  $("tabs").innerHTML = VIEWS.map(([v, label]) => {
+  $("tasks").innerHTML = VIEWS.map(([v, label]) => {
     const c = recs.filter((r) => inView(r, v)).length;
-    return `<button class="tab" role="tab" data-view="${v}" aria-selected="${S.view === v}">${esc(label)}<span class="c">${c}</span></button>`;
+    const alert = (v === "open" || v === "gone") && c > 0 && S.view !== v;
+    return `<button class="task ${S.view === v ? "active" : ""} ${alert ? "alert" : ""}" role="tab" data-view="${v}" aria-selected="${S.view === v}">${esc(label)}<span class="c">${c}</span></button>`;
   }).join("");
 }
 
@@ -166,19 +172,19 @@ function rowHtml(r) {
   const note = S.user.notes[r.key];
   const names = peopleNames(r);
   const who = names.length > 3 ? `${names.slice(0, 3).join(", ")} +${names.length - 3}` : names.join(", ");
-  const dir = r.direction === "out" ? `<span class="dir out">↗ You shared${who ? " with " + esc(who) : ""}</span>`
-    : r.direction === "both" ? `<span class="dir both">⇄ Shared both ways${who ? " · " + esc(who) : ""}</span>`
-    : `<span class="dir in">↘ ${who ? "From " + esc(who) : "Shared with you"}</span>`;
+  const dir = r.direction === "out" ? `<span class="dir out">${icon("send", 12)} You shared${who ? " with " + esc(who) : ""}</span>`
+    : r.direction === "both" ? `<span class="dir both">${icon("arrow-up-down", 12)} Shared both ways${who ? " · " + esc(who) : ""}</span>`
+    : `<span class="dir in">${icon("inbox", 12)} ${who ? "From " + esc(who) : "Shared with you"}</span>`;
   const chips = [
     ...(r.gone ? [`<span class="chip gone">No longer accessible · noticed ${esc(rel(r.goneSince))}</span>`] : []),
-    ...r.sources.map((s) => `<span class="chip src">${esc(s)}</span>`),
+    ...r.sources.map((s) => `<span class="chip src ${s === SOURCES.TEAMS ? "s-teams" : /Email/.test(s) ? "s-email" : ""}">${esc(s)}</span>`),
     ...(r.access || []).map((a) => `<span class="chip ${a.risk === "high" ? "risk-high" : a.risk === "medium" ? "risk-medium" : ""}">${esc(a.label)}${a.inherited ? " · inherited" : ""}</span>`),
   ].join("");
   const ctxs = (r.contexts || []).slice(0, 2).map((c) =>
-    `<div>${c.type === "chat" ? ICON.chat : c.type === "email" ? ICON.mail : ICON.share}<a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener">${esc(c.type === "chat" ? "Chat: " : c.type === "email" ? "Email: " : "")}${esc(c.title)}</a>${c.who ? ` <span>· ${esc(c.who)}</span>` : ""} <span>· ${esc(rel(c.date))}</span></div>`).join("")
+    `<div>${c.type === "chat" ? ICON.chat : c.type === "email" ? ICON.mail : ICON.share}<a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener">${esc(c.type === "chat" ? "Chat: " : c.type === "email" ? "Email: " : "")}${esc(c.title)}</a>${c.who ? `<span class="cw who">· ${esc(c.who)}</span>` : ""}<span class="cw">· ${esc(rel(c.date))}</span></div>`).join("")
     + ((r.contexts || []).length > 2 ? `<div>+${r.contexts.length - 2} more mentions</div>` : "");
   const editing = S.editing === r.key;
-  return `<article class="row ${r.gone ? "is-gone" : ""}" data-key="${esc(r.key)}">
+  return `<article class="row ${r.gone ? "is-gone" : ""} ${pinned ? "pinned" : ""}" data-key="${esc(r.key)}">
     <div class="ficon" style="background:var(--k-${r.kind})" title="${esc(KIND_LABELS[r.kind] || "")}">${KIND_LETTER[r.kind] || "•"}</div>
     <div class="body">
       <a class="name" href="${esc(safeUrl(r.url))}" target="_blank" rel="noopener">${esc(r.name)}</a>
@@ -186,10 +192,10 @@ function rowHtml(r) {
       <div class="chips">${chips}</div>
       ${ctxs ? `<div class="ctx">${ctxs}</div>` : ""}
       ${note && !editing ? `<div class="note-view">${esc(note)}</div>` : ""}
-      ${editing ? `<div class="note-edit"><textarea data-note-input placeholder="Add a private note (only stored in this browser)">${esc(note || "")}</textarea><button class="btn primary" data-act="save-note">Save</button></div>` : ""}
+      ${editing ? `<div class="note-edit"><textarea data-note-input placeholder="Add a private note (only stored in this browser)">${esc(note || "")}</textarea><button class="primary" data-act="save-note">Save</button></div>` : ""}
     </div>
     <div class="actions">
-      <button class="icon-btn ${pinned ? "on" : ""}" data-act="pin" title="${pinned ? "Unpin" : "Pin to top"}">${pinned ? ICON.pinOn : ICON.pin}</button>
+      <button class="icon-btn ${pinned ? "on" : ""}" data-act="pin" title="${pinned ? "Unpin" : "Pin to top"}">${ICON.pin}</button>
       <button class="icon-btn ${note ? "on" : ""}" data-act="note" title="Note">${ICON.note}</button>
       <button class="icon-btn" data-act="copy" title="Copy link">${ICON.copy}</button>
       ${r.gone ? `<button class="icon-btn" data-act="dismiss" title="Dismiss">${ICON.hide}</button>` : ""}
@@ -210,84 +216,100 @@ function groupLabel(r) {
 function renderList() {
   const list = filtered();
   const shown = list.slice(0, S.limit);
-  $("count").textContent = `${list.length.toLocaleString()} ${list.length === 1 ? "item" : "items"}${S.q ? ` matching “${S.q}”` : ""}`;
+  S.lastCount = list.length;
   if (!list.length) {
     const msg = S.view === "gone" ? "Nothing has gone missing. When someone stops sharing a file with you, it shows up here instead of silently vanishing."
       : S.view === "open" ? "No anyone-with-the-link or org-wide links on files you've shared. Nice."
-      : S.view === "pinned" ? "Pin files with the ☆ button to keep them here."
+      : S.view === "pinned" ? "Pin files with the star button to keep them here."
       : "No files match. Try clearing filters or a different search.";
-    $("list").innerHTML = `<div class="empty"><div class="big">⬡</div>${esc(msg)}</div>`;
-    $("more").innerHTML = ""; return;
+    $("list").innerHTML = `<div class="empty">${icon("search", 28)}<div>${esc(msg)}</div></div>`;
+    $("more").innerHTML = ""; renderStatus(); return;
   }
-  let html = ""; let current = null; const groups = new Map();
-  if (S.group !== "none") for (const r of list) { const g = groupLabel(r); groups.set(g, (groups.get(g) || 0) + 1); }
-  // Cluster rows by group, keeping groups in order of first appearance
-  let ordered = shown;
-  if (S.group !== "none") {
-    const order = [...groups.keys()];
-    ordered = [...shown].sort((a, b) => order.indexOf(groupLabel(a)) - order.indexOf(groupLabel(b)));
-  }
-  for (const r of ordered) {
-    if (S.group !== "none") {
-      const g = groupLabel(r);
-      if (g !== current) { current = g; html += `<div class="group-h">${esc(g)}<span class="gc">${groups.get(g)}</span></div>`; }
-    }
-    html += rowHtml(r);
+  const groups = new Map();
+  const grouped = S.group !== "none";
+  for (const r of shown) { const g = grouped ? groupLabel(r) : ""; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(r); }
+  const totals = new Map();
+  if (grouped) for (const r of list) { const g = groupLabel(r); totals.set(g, (totals.get(g) || 0) + 1); }
+  let html = "";
+  for (const [g, rows] of groups) {
+    if (grouped) html += `<div class="group-h">${esc(g)}<span class="gc">${totals.get(g)}</span></div>`;
+    html += `<div class="group">${rows.map(rowHtml).join("")}</div>`;
   }
   $("list").innerHTML = html;
-  $("more").innerHTML = list.length > S.limit ? `<button class="btn" id="moreBtn">Show ${Math.min(200, list.length - S.limit)} more</button>` : "";
+  $("more").innerHTML = list.length > S.limit ? `<button id="moreBtn">Show ${Math.min(200, list.length - S.limit)} more</button>` : "";
   if ($("moreBtn")) $("moreBtn").onclick = () => { S.limit += 200; renderList(); };
+  renderStatus();
 }
 
 function renderStatus() {
   const snap = S.snapshot;
-  $("refreshedAt").innerHTML = snap
-    ? `Updated ${esc(rel(snap.refreshedAt))}${snap.demo ? '<span class="demo-pill">Sample data</span>' : ""}`
-    : "Not loaded yet";
+  const n = S.lastCount || 0;
+  const label = (VIEWS.find(([v]) => v === S.view) || [])[1] || "";
+  $("statusText").textContent = !S.mode ? "Not signed in"
+    : S.busy ? (S.statusMsg || "Refreshing…")
+    : `${label}: ${n.toLocaleString()} ${n === 1 ? "item" : "items"}${S.q ? ` matching “${S.q}”` : ""}`;
+  $("statusRight").innerHTML = snap
+    ? `${snap.demo ? '<span class="badge">Sample data</span>' : ""}<span>Updated ${esc(rel(snap.refreshedAt))}</span>`
+    : "";
   const w = (snap && snap.warnings) || [];
   const box = $("warnings");
   box.hidden = !w.length;
   if (w.length) {
-    box.querySelector("summary").textContent = `${w.length} source${w.length > 1 ? "s" : ""} couldn't be fully read. Results may be incomplete.`;
+    box.querySelector("summary").textContent = `${w.length} source${w.length > 1 ? "s" : ""} couldn't be fully read, so results may be incomplete.`;
     box.querySelector("ul").innerHTML = w.map((x) => `<li>${esc(x)}</li>`).join("");
   }
 }
 
 function renderAll() {
-  renderAccount(); renderStatus(); renderTiles(); renderTabs(); renderFilterOptions(); renderList();
+  renderAccount(); renderTiles(); renderTabs(); renderFilterOptions(); renderList();
+}
+
+// ---------- theme ----------
+function setTheme(dark) {
+  document.documentElement.classList.toggle("dark", dark);
+  try { localStorage.setItem("onehive.theme", dark ? "dark" : "light"); } catch { /* private mode */ }
+  $("themeBtn").innerHTML = icon(dark ? "sun" : "moon", 18);
+  $("themeBtn").title = dark ? "Switch to light theme" : "Switch to dark theme";
 }
 
 // ---------- welcome ----------
 function showWelcome() {
-  $("workspace").hidden = true; $("searchWrap").hidden = true;
+  document.body.classList.add("signed-out");
+  $("workspace").hidden = true;
   const configured = isConfigured(cfg);
   $("welcome").hidden = false;
-  $("welcome").innerHTML = `
-    <img class="hero-logo" src="assets/hive-logo.png" alt="Hive Engineering">
+  $("welcome").innerHTML = `<div class="start">
+    <img class="start-logo" src="assets/hive-logo.png" alt="Hive Engineering">
     <h1>${esc(cfg.appName)}</h1>
-    <p>${esc(cfg.tagline)}</p>
-    <div class="cta">
-      ${configured ? `<button class="btn primary" id="signInBtn">Sign in with Microsoft</button>` : ""}
-      <button class="btn" id="demoBtn">Try it with sample data</button>
+    <div class="tagline">Hive &amp; Seek for Microsoft 365</div>
+    <p>Every file shared with you, and by you, from OneDrive, SharePoint, Outlook and Teams, in one place.</p>
+    <div class="cards">
+      <button class="card" id="signInBtn" ${configured ? "" : "disabled"}><span>${icon("log-in", 20)}</span><b>Sign in with Microsoft</b><small>Use your Hive Engineering account</small></button>
+      <button class="card c-cyan" id="demoBtn"><span>${icon("sparkles", 20)}</span><b>Try it with sample data</b><small>No sign-in needed</small></button>
     </div>
     ${configured ? "" : `<div class="setup-box"><b>One step left:</b> register the app in Microsoft Entra and paste the
-      <code>clientId</code> and <code>tenantId</code> into <code>config.js</code>. README.md walks through it (about 5 minutes).</div>`}
-    <div class="feature-grid">
-      <div class="feature"><b>Shared with you</b>Files from OneDrive and SharePoint shared with you, plus links and attachments people sent in Outlook and Teams.</div>
-      <div class="feature"><b>Shared by you</b>Everything you've shared from your OneDrive and who can open it. Anyone-with-the-link shares are flagged.</div>
-      <div class="feature"><b>Gone missing</b>When someone stops sharing a file, it shows up here instead of disappearing without a trace.</div>
-      <div class="feature"><b>Private & read-only</b>Runs in your browser with your own sign-in. It reads, never changes, and stores nothing outside this browser.</div>
-    </div>`;
-  if ($("signInBtn")) $("signInBtn").onclick = async () => {
+      <code>clientId</code> and <code>tenantId</code> into <code>config.js</code>. README.md walks through it.</div>`}
+    <div class="features">
+      <div class="feature"><b>${icon("inbox", 15)} Shared with you</b>Files shared from OneDrive and SharePoint, plus links and attachments sent in Outlook and Teams.</div>
+      <div class="feature"><b>${icon("send", 15)} Shared by you</b>Everything you've shared from your OneDrive and who can open it, with open links flagged.</div>
+      <div class="feature"><b>${icon("eye-off", 15)} Gone missing</b>When someone stops sharing a file, it's listed here instead of vanishing.</div>
+      <div class="feature"><b>${icon("circle-alert", 15)} Private, read-only</b>Signs in as you, never changes anything, and stores its index only in this browser.</div>
+    </div>
+    <p class="hint">Once signed in, press <kbd>/</kbd> to search everything.</p>
+  </div>`;
+  $("signInBtn").onclick = async () => {
+    if (!configured) return;
     try { const acc = await signIn(); if (acc) await startLive(acc); }
     catch (e) { toast("Sign-in failed: " + (e.errorCode || e.message)); }
   };
   $("demoBtn").onclick = () => { location.search = "?demo"; };
+  renderStatus();
 }
 
 // ---------- start ----------
 async function enterWorkspace() {
-  $("welcome").hidden = true; $("workspace").hidden = false; $("searchWrap").hidden = false;
+  document.body.classList.remove("signed-out");
+  $("welcome").hidden = true; $("workspace").hidden = false;
   S.user = Object.assign({ pins: {}, notes: {}, dismissed: {} }, await store.get(store.ns(S.accountId, "user"), {}));
   const prefs = await store.get(store.ns(S.accountId, "prefs"), {});
   Object.assign(S, { group: prefs.group || "date", sort: prefs.sort || "new" });
@@ -313,20 +335,26 @@ const LANE_NAMES = { setup: "Connecting", withMe: "Shared with me", byMe: "Share
 async function refresh() {
   if (S.busy) return;
   if (S.mode === "demo") { S.snapshot = demoSnapshot(); renderAll(); toast("Sample data reloaded"); return; }
-  S.busy = true; $("refreshBtn").disabled = true; $("refreshBtn").textContent = "Refreshing…";
+  const btn = $("refreshBtn");
+  S.busy = true; btn.disabled = true; btn.classList.add("busy");
   const prog = $("progress"); prog.hidden = false; prog.innerHTML = "";
+  renderStatus();
   try {
     S.snapshot = await refreshAll(cfg, S.accountId, (status) => {
       prog.innerHTML = Object.entries(status).map(([k, v]) =>
-        `<div class="lane ${v === "Done" ? "done" : ""}"><span class="spin"></span><b>${esc(LANE_NAMES[k] || k)}</b><span>${esc(v)}</span></div>`).join("");
+        `<div class="lane ${v === "Done" ? "done" : ""}"><span class="dot"></span><b>${esc(LANE_NAMES[k] || k)}</b><span class="muted">${esc(v)}</span></div>`).join("");
+      const active = Object.values(status).find((v) => v !== "Done");
+      S.statusMsg = active || "Finishing…"; renderStatus();
     });
+    S.busy = false;
     renderAll();
     toast(`Found ${S.snapshot.records.filter((r) => !r.gone).length.toLocaleString()} shared files`);
   } catch (e) {
     toast("Refresh failed: " + (e.message || e));
     console.error(e);
   } finally {
-    S.busy = false; $("refreshBtn").disabled = false; $("refreshBtn").textContent = "Refresh";
+    S.busy = false; btn.disabled = false; btn.classList.remove("busy");
+    renderStatus();
     setTimeout(() => { prog.hidden = true; }, 1200);
   }
 }
@@ -358,9 +386,11 @@ function wire() {
   });
   const setView = (v) => {
     if (v === "new") { S.view = "in"; S.range = "7"; $("fRange").value = "7"; } else S.view = v;
-    S.limit = 200; renderTabs(); renderList();
+    S.limit = 200; renderTabs(); renderTiles(); renderList();
+    $("main").scrollTop = 0;
+    const t = document.querySelector(`#tasks .task[data-view="${S.view}"]`); if (t) t.scrollIntoView({ block: "nearest", inline: "nearest" });
   };
-  $("tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-view]"); if (b) setView(b.dataset.view); });
+  $("tasks").addEventListener("click", (e) => { const b = e.target.closest("[data-view]"); if (b) setView(b.dataset.view); });
   $("tiles").addEventListener("click", (e) => { const b = e.target.closest("[data-view]"); if (b) setView(b.dataset.view); });
   const bind = (id, key, persist) => $(id).addEventListener("change", (e) => {
     S[key] = e.target.value; S.limit = 200; renderList();
@@ -369,7 +399,7 @@ function wire() {
   bind("fPerson", "person"); bind("fKind", "kind"); bind("fRange", "range"); bind("fGroup", "group", true); bind("fSort", "sort", true);
   $("clearFilters").onclick = () => {
     Object.assign(S, { person: "", kind: "", range: "", q: "" });
-    $("q").value = ""; $("fRange").value = ""; renderFilterOptions(); renderList();
+    $("q").value = ""; $("fRange").value = ""; renderFilterOptions(); renderList(); toast("Filters cleared");
   };
   $("refreshBtn").onclick = refresh;
   $("exportBtn").onclick = exportCsv;
@@ -400,8 +430,10 @@ function wire() {
 
 async function boot() {
   document.title = cfg.appName;
-  $("appName").textContent = cfg.appName;
-  $("tagline").textContent = cfg.tagline || "";
+  $("appName").innerHTML = /hive$/i.test(cfg.appName) ? `${esc(cfg.appName.slice(0, -4))}<b>${esc(cfg.appName.slice(-4))}</b>` : `<b>${esc(cfg.appName)}</b>`;
+  document.querySelectorAll("[data-icon]").forEach((el) => { el.innerHTML = icon(el.dataset.icon, Number(el.dataset.size) || 16); });
+  setTheme(document.documentElement.classList.contains("dark"));
+  $("themeBtn").onclick = () => setTheme(!document.documentElement.classList.contains("dark"));
   wire();
   if (new URLSearchParams(location.search).has("demo")) return startDemo();
   if (!isConfigured(cfg)) return showWelcome();

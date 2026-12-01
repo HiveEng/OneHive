@@ -5,83 +5,110 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>OneHive</title>
   <link rel="icon" type="image/png" href="assets/favicon.png">
+  <script>
+    // Apply the saved theme before first paint (same approach as HDS).
+    (function () {
+      var t = null; try { t = localStorage.getItem("onehive.theme"); } catch (e) {}
+      var dark = t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+      if (dark) document.documentElement.classList.add("dark");
+    })();
+  </script>
   <link rel="stylesheet" href="styles.css">
   <script src="config.js"></script>
   <script src="vendor/msal-browser.min.js"></script>
 </head>
-<body>
-  <header class="top">
-    <div class="brand">
-      <img class="logo" src="assets/hive-logo.png" alt="Hive Engineering">
-      <span class="divider" aria-hidden="true"></span>
-      <div>
-        <div class="app-name" id="appName">OneHive</div>
-        <div class="tagline" id="tagline"></div>
-      </div>
+<body class="signed-out">
+  <header id="appbar">
+    <div class="brand" title="OneHive by Hive Engineering">
+      <svg class="mark" viewBox="0 0 40 32" aria-hidden="true">
+        <path d="M13 3h10l5 8.7-5 8.6H13L8 11.7z" fill="none" stroke="#C5D932" stroke-width="2.6" stroke-linejoin="round"/>
+        <path d="M23 15h7l3.5 6-3.5 6h-7l-3.5-6z" fill="none" stroke="#05C7F2" stroke-width="2.4" stroke-linejoin="round"/>
+        <path d="M32.5 6.5h3.4l1.7 3-1.7 3h-3.4l-1.7-3z" fill="#F2CB05"/>
+      </svg>
+      <span class="name" id="appName">One<b>Hive</b></span>
     </div>
-    <div class="search-wrap" id="searchWrap" hidden>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-      <input id="q" type="search" autocomplete="off" spellcheck="false" aria-label="Search">
-      <kbd>/</kbd>
+    <nav id="tasks" role="tablist" aria-label="Views"></nav>
+    <div class="appbar-right">
+      <label class="search" id="searchWrap">
+        <span class="search-icon" data-icon="search"></span>
+        <input id="q" type="search" autocomplete="off" spellcheck="false" aria-label="Search">
+        <kbd>/</kbd>
+      </label>
+      <button class="icon-btn" id="themeBtn" title="Switch light / dark theme"></button>
+      <div class="account" id="account"></div>
     </div>
-    <div class="account" id="account"></div>
   </header>
 
-  <main id="main">
-    <section id="welcome" class="welcome" hidden></section>
-
-    <section id="workspace" hidden>
-      <div class="status-line">
-        <span id="refreshedAt"></span>
-        <div class="status-actions">
-          <button class="btn ghost" id="exportBtn" title="Download the current list as CSV">Export CSV</button>
-          <button class="btn primary" id="refreshBtn">Refresh</button>
+  <section id="ribbon">
+    <div class="ribbon-panel">
+      <div class="rgroup">
+        <div class="rgroup-body">
+          <div class="rstack fields">
+            <label><span data-icon="user"></span>Person <select id="fPerson"></select></label>
+            <label><span data-icon="file-text"></span>Type <select id="fKind"></select></label>
+            <label><span data-icon="calendar"></span>When
+              <select id="fRange">
+                <option value="">Any time</option>
+                <option value="1">Last 24 hours</option>
+                <option value="7">Last 7 days</option>
+                <option value="30">Last 30 days</option>
+                <option value="90">Last 90 days</option>
+                <option value="365">Last year</option>
+              </select>
+            </label>
+          </div>
+          <button class="rb big" id="clearFilters" title="Clear all filters and search"><span data-icon="x" data-size="22"></span><span>Clear</span></button>
         </div>
+        <div class="rgroup-label">Filter</div>
       </div>
+      <div class="rgroup">
+        <div class="rgroup-body">
+          <div class="rstack fields">
+            <label><span data-icon="layers"></span>Group by
+              <select id="fGroup">
+                <option value="date">Date</option>
+                <option value="person">Person</option>
+                <option value="source">Where it came from</option>
+                <option value="kind">File type</option>
+                <option value="none">No grouping</option>
+              </select>
+            </label>
+            <label><span data-icon="arrow-up-down"></span>Sort
+              <select id="fSort">
+                <option value="new">Newest first</option>
+                <option value="old">Oldest first</option>
+                <option value="name">Name A–Z</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <div class="rgroup-label">Arrange</div>
+      </div>
+      <div class="rgroup">
+        <div class="rgroup-body">
+          <button class="rb big" id="refreshBtn" title="Re-scan Microsoft 365"><span data-icon="refresh-cw" data-size="22"></span><span>Refresh</span></button>
+          <button class="rb big" id="exportBtn" title="Download the current list as CSV"><span data-icon="download" data-size="22"></span><span>Export CSV</span></button>
+        </div>
+        <div class="rgroup-label">Data</div>
+      </div>
+    </div>
+  </section>
+
+  <main id="main">
+    <section id="welcome" class="start-wrap" hidden></section>
+    <section id="workspace" class="workspace" hidden>
+      <div class="cards" id="tiles"></div>
       <div id="progress" class="progress" hidden></div>
       <details id="warnings" class="warnings" hidden><summary></summary><ul></ul></details>
-
-      <div class="tiles" id="tiles"></div>
-
-      <nav class="tabs" id="tabs" role="tablist"></nav>
-
-      <div class="filters">
-        <label>Person <select id="fPerson"></select></label>
-        <label>Type <select id="fKind"></select></label>
-        <label>When
-          <select id="fRange">
-            <option value="">Any time</option>
-            <option value="1">Last 24 hours</option>
-            <option value="7">Last 7 days</option>
-            <option value="30">Last 30 days</option>
-            <option value="90">Last 90 days</option>
-            <option value="365">Last year</option>
-          </select>
-        </label>
-        <label>Group by
-          <select id="fGroup">
-            <option value="date">Date</option>
-            <option value="person">Person</option>
-            <option value="source">Where it came from</option>
-            <option value="kind">File type</option>
-            <option value="none">No grouping</option>
-          </select>
-        </label>
-        <label>Sort
-          <select id="fSort">
-            <option value="new">Newest first</option>
-            <option value="old">Oldest first</option>
-            <option value="name">Name A–Z</option>
-          </select>
-        </label>
-        <button class="btn link" id="clearFilters">Clear</button>
-      </div>
-
-      <div id="count" class="count"></div>
       <div id="list" class="list"></div>
       <div id="more" class="more"></div>
     </section>
   </main>
+
+  <footer id="status">
+    <span id="statusText"></span>
+    <span class="status-right" id="statusRight"></span>
+  </footer>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script type="module" src="js/app.js"></script>
