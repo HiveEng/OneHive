@@ -271,12 +271,12 @@ function renderStatus(): void {
   const n = S.lastCount;
   const label = VIEWS.find(([v]) => v === S.view)?.[1] || "";
   $("statusText").textContent = !S.mode ? (canSignIn ? "Not signed in" : "Browser preview: sign in from the installed OneHive app")
-    : S.busy ? S.statusMsg || "Refreshing…"
+    : S.busy ? `${n.toLocaleString()} found so far · ${S.statusMsg || "Refreshing…"}`
     : `${label}: ${n.toLocaleString()} ${n === 1 ? "item" : "items"}${S.q ? ` matching “${S.q}”` : ""}`;
   $("statusRight").innerHTML =
     (S.update ? `<button class="update-chip" id="updateChip" title="Install OneHive ${esc(S.update.version)}">${icon("download", 13)} Update available</button>` : "")
     + (snap?.demo ? '<span class="badge">Sample data</span>' : "")
-    + (snap ? `<span>Updated ${esc(rel(snap.refreshedAt))}</span>` : "")
+    + (snap?.partial ? `<span>Scanning…</span>` : snap ? `<span>Updated ${esc(rel(snap.refreshedAt))}</span>` : "")
     + (S.version ? `<span class="version">v${esc(S.version)}</span>` : "");
   const chip = $maybe("updateChip");
   if (chip) chip.onclick = showPendingUpdate;
@@ -362,7 +362,7 @@ async function startDemo(): Promise<void> {
   await enterWorkspace();
 }
 
-const LANE_NAMES: Record<string, string> = { setup: "Connecting", withMe: "Shared with me", byMe: "Shared by me", email: "Outlook", teams: "Teams chats", resolve: "Matching links" };
+const LANE_NAMES: Record<string, string> = { setup: "Connecting", withMe: "Shared with me", byMe: "Shared by me", email: "Email links", attach: "Email attachments", teams: "Teams chats", resolve: "Matching links" };
 
 async function refresh(): Promise<void> {
   if (S.busy) return;
@@ -371,13 +371,18 @@ async function refresh(): Promise<void> {
   S.busy = true; btn.disabled = true; btn.classList.add("busy");
   const prog = $("progress"); prog.hidden = false; prog.innerHTML = "";
   renderStatus();
+  // First scan: fill the list in as each source finishes. Later refreshes keep the current list until done.
+  const firstScan = !S.snapshot || !S.snapshot.records.length;
   try {
     S.snapshot = await refreshAll(cfg, S.accountId, (status: LaneStatus) => {
       prog.innerHTML = Object.entries(status).map(([k, v]) =>
         `<div class="lane ${v === "Done" ? "done" : ""}"><span class="dot"></span><b>${esc(LANE_NAMES[k] || k)}</b><span class="muted">${esc(v)}</span></div>`).join("");
       S.statusMsg = Object.values(status).find((v) => v !== "Done") || "Finishing…";
       renderStatus();
-    });
+    }, firstScan ? (partial) => {
+      S.snapshot = partial;
+      renderTiles(); renderCategories(); renderFilterOptions(); renderList();
+    } : undefined);
     S.busy = false;
     renderAll();
     toast(`Found ${S.snapshot.records.filter((r) => !r.gone).length.toLocaleString()} shared files`);

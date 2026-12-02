@@ -69,7 +69,11 @@ const cfg: Config = {
 };
 
 test("a full refresh finds, matches and merges files from every source", async () => {
-  const snap = await refreshAll(cfg, "acc1");
+  const partials: number[] = [];
+  const snap = await refreshAll(cfg, "acc1", undefined, (p) => { assert.equal(p.partial, true); partials.push(p.records.length); });
+  assert.equal(partials.length, 4, "a partial result after each source except the last");
+  assert.ok(partials.every((n, i) => i === 0 || n >= partials[i - 1]), "partial results only grow");
+  assert.ok(!snap.partial);
   const by = (n: string) => snap.records.find((r) => r.name === n)!;
   assert.equal(snap.warnings.length, 0);
   assert.equal(snap.records.length, 4);

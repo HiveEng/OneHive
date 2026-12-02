@@ -227,7 +227,7 @@ async function collectSharedByMe(ctx: Ctx, cfg: Config, report: Report): Promise
 }
 
 // ---------- Outlook: links + attachments ----------
-async function collectEmail(ctx: Ctx, cfg: Config, report: Report): Promise<LaneResult> {
+async function collectEmail(ctx: Ctx, cfg: Config, report: Report, part: "links" | "attachments"): Promise<LaneResult> {
   const out: RawRecord[] = []; const warnings: string[] = [];
   const since = new Date(Date.now() - cfg.emailLookbackDays * 864e5).toISOString();
   const mine = new Set([ctx.me.mail, ctx.me.userPrincipalName].filter((x): x is string => !!x).map((s) => s.toLowerCase()));
@@ -238,7 +238,7 @@ async function collectEmail(ctx: Ctx, cfg: Config, report: Report): Promise<Lane
 
   const sel = "id,subject,from,toRecipients,ccRecipients,receivedDateTime,body,webLink";
   let n = 0;
-  try {
+  if (part === "links") try {
     const it = pages(
       `/me/messages?$filter=receivedDateTime ge ${since}&$orderby=receivedDateTime desc&$select=${sel}&$top=50`,
       { max: cfg.maxEmails, headers: { Prefer: 'outlook.body-content-type="html"' } },
@@ -263,6 +263,8 @@ async function collectEmail(ctx: Ctx, cfg: Config, report: Report): Promise<Lane
       }
     }
   } catch (e) { warn(warnings, "Outlook messages", e); }
+
+  if (part === "links") return { records: out, warnings, ok: !warnings.length };
 
   // Attachments (metadata only: file contents are never downloaded)
   report("Collecting email attachments…");
@@ -399,7 +401,13 @@ async function resolveLinks(ctx: Ctx, cfg: Config, raws: RawRecord[], report: Re
 // ---------- Orchestrator ----------
 export type LaneStatus = Record<string, string>;
 
-export async function refreshAll(cfg: Config, accountId: string, onProgress?: (status: LaneStatus) => void): Promise<Snapshot> {
+export async function refreshAll(
+  cfg: Config,
+  accountId: string,
+  onProgress?: (status: LaneStatus) => void,
+  /** Called each time a source finishes, with everything found so far, so the list fills in as it goes. */
+  onPartial?: (snapshot: Snapshot) => void,
+): Promise<Snapshot> {
   const status: LaneStatus = {};
   const report = (lane: string): Report => (msg) => { status[lane] = msg; onProgress?.({ ...status }); };
 
@@ -408,16 +416,30 @@ export async function refreshAll(cfg: Config, accountId: string, onProgress?: (s
   const drive: Json = await gfetch("/me/drive?$select=id,webUrl").catch(() => ({}));
   const ctx: Ctx = { me, accountId, myDriveId: drive.id, myDriveUrl: drive.webUrl };
   delete status.setup;
+  const meInfo = { name: me.displayName, email: me.mail || me.userPrincipalName };
 
   const lanes: [string, () => Promise<LaneResult>][] = [
     ["withMe", () => collectSharedWithMe(ctx, report("withMe"))],
     ["byMe", () => collectSharedByMe(ctx, cfg, report("byMe"))],
-    ["email", () => collectEmail(ctx, cfg, report("email"))],
+    ["email", () => collectEmail(ctx, cfg, report("email"), "links")],
+    ["attach", () => collectEmail(ctx, cfg, report("attach"), "attachments")],
     ["teams", () => collectTeams(ctx, cfg, report("teams"))],
   ];
+  const finished: LaneResult[] = [];
   const results = await Promise.all(lanes.map(async ([lane, fn]): Promise<LaneResult> => {
-    try { const r = await fn(); report(lane)("Done"); return r; }
-    catch (e) { report(lane)("Failed"); return { records: [], warnings: [`${lane}: ${errMsg(e)}`], ok: false }; }
+    let r: LaneResult;
+    try { r = await fn(); report(lane)("Done"); }
+    catch (e) { report(lane)("Failed"); r = { records: [], warnings: [`${lane}: ${errMsg(e)}`], ok: false }; }
+    finished.push(r);
+    if (onPartial && finished.length < lanes.length) {
+      // Show what's in so far (links aren't matched to files yet; the final pass does that).
+      onPartial({
+        records: mergeRecords(finished.flatMap((x) => x.records.map((rec) => ({ ...rec })))),
+        warnings: finished.flatMap((x) => x.warnings),
+        refreshedAt: new Date().toISOString(), me: meInfo, partial: true,
+      });
+    }
+    return r;
   }));
   const [withMe] = results;
   const raws = results.flatMap((r) => r.records);
@@ -435,7 +457,7 @@ export async function refreshAll(cfg: Config, accountId: string, onProgress?: (s
     records = records.concat(previous.filter((p) => p.gone && !have.has(p.key)));
   }
 
-  const snapshot: Snapshot = { records, warnings, refreshedAt: new Date().toISOString(), me: { name: me.displayName, email: me.mail || me.userPrincipalName } };
+  const snapshot: Snapshot = { records, warnings, refreshedAt: new Date().toISOString(), me: meInfo };
   await store.set(prevKey, records);
   await store.set(store.ns(accountId, "snapshot"), snapshot);
   return snapshot;

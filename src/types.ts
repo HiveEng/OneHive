@@ -70,6 +70,8 @@ export interface Snapshot {
   refreshedAt: string;
   me: { name: string; email: string };
   demo?: boolean;
+  /** True while a refresh is still running and only some sources have reported in. */
+  partial?: boolean;
 }
 
 export interface Account { homeAccountId: string; name: string; username: string }
