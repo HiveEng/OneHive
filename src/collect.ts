@@ -255,6 +255,26 @@ function mergeStored(old: RawRecord[], fresh: RawRecord[], { notBefore, dropIds 
 
 const shortTime = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
+/**
+ * Read messages from Outlook. A first (full) scan splits the window into date slices read in parallel;
+ * an incremental scan is small, so it's one query. Outlook requires the sorted-by property
+ * (receivedDateTime) to come first in the filter, or it answers "InefficientFilter".
+ */
+async function scanMessages(
+  since: string, until: string, extraFilter: string, query: string, max: number, slices: number,
+  headers: Record<string, string> | undefined, handle: (m: Json) => void,
+): Promise<void> {
+  const start = Date.parse(since), end = Date.parse(until);
+  const n = Math.max(1, slices);
+  const per = Math.ceil(max / n);
+  await Promise.all(Array.from({ length: n }, async (_, i) => {
+    const from = new Date(start + ((end - start) * i) / n).toISOString();
+    const to = new Date(start + ((end - start) * (i + 1)) / n).toISOString();
+    const filter = `receivedDateTime ge ${from}` + (i < n - 1 ? ` and receivedDateTime lt ${to}` : "") + (extraFilter ? ` and ${extraFilter}` : "");
+    for await (const m of pages(`/me/messages?$filter=${filter}&$orderby=receivedDateTime desc&${query}`, { max: per, headers })) handle(m);
+  }));
+}
+
 // ---------- Outlook: links + attachments ----------
 async function collectEmail(ctx: Ctx, cfg: Config, report: Report, part: "links" | "attachments"): Promise<LaneResult> {
   const out: RawRecord[] = []; const warnings: string[] = [];
@@ -264,6 +284,9 @@ async function collectEmail(ctx: Ctx, cfg: Config, report: Report, part: "links"
   const windowStart = new Date(Date.now() - cfg.emailLookbackDays * 864e5).toISOString();
   const incremental = !!state.lastScan;
   const since = incremental ? new Date(Date.parse(state.lastScan!) - OVERLAP_MS).toISOString() : windowStart;
+  // A full first scan reads several date ranges at once. Outlook allows ~4 simultaneous requests per mailbox,
+  // so links (full message bodies, the slow part) get 3 and attachments (small) get 1.
+  const slices = incremental ? 1 : part === "links" ? 3 : 1;
   const what = part === "links" ? "email for file links" : "email attachments";
   report(incremental ? `Checking new ${what} since ${shortTime(state.lastScan!)}…` : `Reading ${what} (first full scan)…`);
 
@@ -278,14 +301,11 @@ async function collectEmail(ctx: Ctx, cfg: Config, report: Report, part: "links"
   if (part === "links") {
     const sel = "id,subject,from,toRecipients,ccRecipients,receivedDateTime,body,webLink";
     try {
-      const it = pages(
-        `/me/messages?$filter=receivedDateTime ge ${since}&$orderby=receivedDateTime desc&$select=${sel}&$top=50`,
-        { max: cfg.maxEmails, headers: { Prefer: 'outlook.body-content-type="html"' } },
-      );
-      for await (const m of it) {
+      await scanMessages(since, startedAt, "", `$select=${sel}&$top=50`, cfg.maxEmails, slices,
+        { Prefer: 'outlook.body-content-type="html"' }, (m) => {
         counted();
         const links = extractFileLinks(m.body?.content);
-        if (!links.length) continue;
+        if (!links.length) return;
         const from = cleanSender(m.from?.emailAddress);
         const fromMe = isMine(from);
         const recips = [...(m.toRecipients || []), ...(m.ccRecipients || [])].map((r: Json) => cleanSender(r.emailAddress)).filter(notMe);
@@ -301,12 +321,12 @@ async function collectEmail(ctx: Ctx, cfg: Config, report: Report, part: "links"
             context: emailContext(m, from),
           });
         }
-      }
+      });
     } catch (e) { warn(warnings, "Outlook messages", e); }
   } else {
     // Attachments (metadata only: file contents are never downloaded)
     const attSel = "id,subject,from,toRecipients,receivedDateTime,webLink";
-    const attUrl = (inner: string) => `/me/messages?$filter=hasAttachments eq true and receivedDateTime ge ${since}&$orderby=receivedDateTime desc&$select=${attSel}&$expand=attachments(${inner})&$top=25`;
+    const attQuery = (inner: string) => `$select=${attSel}&$expand=attachments(${inner})&$top=25`;
     const handle = (m: Json) => {
       counted();
       const from = cleanSender(m.from?.emailAddress);
@@ -332,10 +352,12 @@ async function collectEmail(ctx: Ctx, cfg: Config, report: Report, part: "links"
       }
     };
     try {
-      for await (const m of pages(attUrl("$select=id,name,size,contentType,isInline"), { max: cfg.maxEmails })) handle(m);
+      await scanMessages(since, startedAt, "hasAttachments eq true", attQuery("$select=id,name,size,contentType,isInline"), cfg.maxEmails, slices, undefined, handle);
     } catch (e) {
-      if (statusOf(e) === 400) {
-        try { for await (const m of pages(attUrl("$select=id,name,size,isInline"), { max: Math.min(cfg.maxEmails, 300) })) handle(m); }
+      if (statusOf(e) === 400 && !/InefficientFilter/i.test(errMsg(e))) {
+        // Some mailboxes refuse $select inside $expand: try the simpler form once.
+        out.length = 0;
+        try { await scanMessages(since, startedAt, "hasAttachments eq true", attQuery("$select=id,name,size,isInline"), cfg.maxEmails, slices, undefined, handle); }
         catch (e2) { warn(warnings, "Email attachments", e2); }
       } else warn(warnings, "Email attachments", e);
     }

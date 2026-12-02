@@ -9,7 +9,7 @@ export interface Config {
   tenantId: string;
   /** How far back to look in Outlook for file links and attachments. */
   emailLookbackDays: number;
-  /** Safety cap on messages scanned per refresh. */
+  /** Safety cap on messages read in the first full scan (later scans only read new mail). */
   maxEmails: number;
   /** Look for files and links shared in Teams chats. */
   scanTeamsChats: boolean;
@@ -28,7 +28,7 @@ export const config: Config = {
   clientId: "501e41c8-f538-4fbe-aa95-71273ae42823",
   tenantId: "2cc319ea-c91f-4964-92a2-807a20ffe7b6",
   emailLookbackDays: 120,
-  maxEmails: 800,
+  maxEmails: 3000,
   scanTeamsChats: true,
   maxChats: 60,
   maxSharedByMePermissionChecks: 400,

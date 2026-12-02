@@ -59,8 +59,18 @@ const graph: Handler = (u, opts) => {
 };
 
 let handler: Handler = graph;
+const messageQueries: string[] = [];
 globalThis.fetch = (async (url: string | URL, opts: RequestInit = {}) => {
-  const r = handler(decodeURIComponent(String(url)), opts);
+  const u = decodeURIComponent(String(url));
+  // Real Outlook rule: when sorting by receivedDateTime, it must come first in the filter.
+  if (u.includes("/me/messages")) {
+    messageQueries.push(u);
+    const f = /\$filter=([^&]*)/.exec(u)?.[1] || "";
+    if (u.includes("$orderby=receivedDateTime") && !f.startsWith("receivedDateTime")) {
+      return J({ error: { code: "InefficientFilter", message: "The restriction or sort order is too complex for this operation." } }, 400);
+    }
+  }
+  const r = handler(u, opts);
   return Array.isArray(r) ? J(r[0], r[1] as number) : J(r);
 }) as typeof fetch;
 setTokenProvider(async () => "tok");
@@ -71,6 +81,7 @@ const cfg: Config = {
 };
 
 test("a full refresh finds, matches and merges files from every source", async () => {
+  messageQueries.length = 0;
   const partials: number[] = [];
   const snap = await refreshAll(cfg, "acc1", undefined, (p) => { assert.equal(p.partial, true); partials.push(p.records.length); });
   assert.equal(partials.length, 4, "a partial result after each source except the last (5 sources)");
@@ -88,6 +99,9 @@ test("a full refresh finds, matches and merges files from every source", async (
   assert.equal(by("Mine.xlsx").location, "My OneDrive › Clients");
   assert.ok(by("Invoice.pdf"));
   assert.ok(!snap.records.some((r) => r.name === "logo.png"), "inline signature images are skipped");
+  const linkQueries = messageQueries.filter((q) => !q.includes("hasAttachments"));
+  assert.equal(linkQueries.length, 3, "the first email scan reads 3 date ranges in parallel");
+  assert.equal(messageQueries.filter((q) => q.includes("hasAttachments")).length, 1);
 });
 
 test("the next refresh only reads what's new, keeps earlier finds, and notices unshared files", async () => {
@@ -151,7 +165,7 @@ test("'Rescan everything' makes the next refresh read the full window again", as
   handler = (u, opts) => {
     if (u.includes("/me/messages") && !u.includes("hasAttachments")) {
       const since = Date.parse(/receivedDateTime ge ([^&\s]+)/.exec(u)![1]);
-      full = Date.now() - since > 29 * 864e5;
+      full = full || Date.now() - since > 29 * 864e5;
     }
     return graph(u, opts);
   };
