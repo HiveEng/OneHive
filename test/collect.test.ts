@@ -23,6 +23,7 @@ const graph: Handler = (u, opts) => {
     return { value: [{ hitsContainers: [{ moreResultsAvailable: false, hits: [
       { resource: { id: "S1", name: "Plan.docx", webUrl: "https://c.sharepoint.com/sites/Ops/Shared Documents/Plan.docx", parentReference: { driveId: "OPS" }, createdBy: { user: { displayName: "Ann", email: "ann@c.com" } }, lastModifiedDateTime: "2026-11-20T00:00:00Z",
         listItem: { fields: { sharedWithDetails: '{"i:0#.f|membership|me@c.com":{"DateTime":"/Date(1764000000000)/","LoginName":"i:0#.f|membership|bob@c.com"}}', siteTitle: "Operations" } } } },
+      { resource: { id: "S2", name: "Budget.xlsx", webUrl: "https://c.sharepoint.com/sites/Fin/Shared Documents/Budget.xlsx", parentReference: { driveId: "FIN" }, createdBy: { user: { displayName: "Fay", email: "fay@c.com" } }, lastModifiedDateTime: "2026-11-21T00:00:00Z" } },
     ] }] }] };
   }
   if (u.includes("/insights/shared") || u.includes("/drive/sharedWithMe")) return [{ error: { code: "Gone", message: "retired" } }, 410];
@@ -43,6 +44,7 @@ const graph: Handler = (u, opts) => {
       if (r.url.startsWith("/shares/")) {
         const orig = decodeShare(r.url);
         if (orig.includes("Plan.docx")) return { id: r.id, status: 200, body: { id: "S1", name: "Plan.docx", webUrl: "https://c.sharepoint.com/sites/Ops/Shared Documents/Plan.docx", parentReference: { driveId: "OPS" } } };
+        if (!orig.includes("/:b:/s/Eng/")) return { id: r.id, status: 404, body: {} };
         return { id: r.id, status: 200, body: { id: "S9", name: "Specs.pdf", webUrl: "https://c.sharepoint.com/sites/Eng/Shared Documents/Specs.pdf", parentReference: { driveId: "ENG" } } };
       }
       return { id: r.id, status: 404, body: {} };
@@ -52,7 +54,7 @@ const graph: Handler = (u, opts) => {
     attachments: [{ id: "a1", name: "Invoice.pdf", size: 120000, contentType: "application/pdf", isInline: false }, { id: "a2", name: "logo.png", size: 3000, contentType: "image/png", isInline: true }] }] };
   if (u.includes("/me/messages")) return { value: [{ id: "E1", subject: "Specs", from: { emailAddress: { name: "Eve", address: "eve@c.com" } }, receivedDateTime: "2026-11-30T00:00:00Z", webLink: "https://outlook/E1",
     body: { content: '<a href="https://c.sharepoint.com/:b:/s/Eng/EabcdefghijklmnopqrstuvwXYZ">the specs</a>' } }] };
-  if (u.includes("/me/chats")) return { value: [{ id: "C1", topic: null, webUrl: "https://teams/C1", members: [{ userId: "ME", displayName: "Me" }, { userId: "U2", displayName: "Dana" }] }] };
+  if (u.includes("/me/chats")) return { value: [{ id: "C1", topic: null, webUrl: "https://teams/C1", lastMessagePreview: { createdDateTime: "2026-11-29T10:00:00Z" }, members: [{ userId: "ME", displayName: "Me" }, { userId: "U2", displayName: "Dana" }] }] };
   return [{ error: { code: "NotMocked", message: u } }, 404];
 };
 
@@ -71,12 +73,12 @@ const cfg: Config = {
 test("a full refresh finds, matches and merges files from every source", async () => {
   const partials: number[] = [];
   const snap = await refreshAll(cfg, "acc1", undefined, (p) => { assert.equal(p.partial, true); partials.push(p.records.length); });
-  assert.equal(partials.length, 4, "a partial result after each source except the last");
+  assert.equal(partials.length, 4, "a partial result after each source except the last (5 sources)");
   assert.ok(partials.every((n, i) => i === 0 || n >= partials[i - 1]), "partial results only grow");
   assert.ok(!snap.partial);
   const by = (n: string) => snap.records.find((r) => r.name === n)!;
   assert.equal(snap.warnings.length, 0);
-  assert.equal(snap.records.length, 4);
+  assert.equal(snap.records.length, 5);
   assert.deepEqual([...by("Plan.docx").sources].sort(), ["Shared with me", "Teams chat"]);
   assert.ok(by("Plan.docx").people.some((p) => p.email === "bob@c.com"), "sharer comes from SharedWithDetails");
   assert.deepEqual(by("Specs.pdf").sources, ["Email link"]);
@@ -88,17 +90,71 @@ test("a full refresh finds, matches and merges files from every source", async (
   assert.ok(!snap.records.some((r) => r.name === "logo.png"), "inline signature images are skipped");
 });
 
-test("the next refresh is incremental and notices files that stopped being shared", async () => {
+test("the next refresh only reads what's new, keeps earlier finds, and notices unshared files", async () => {
+  const seen: string[] = [];
   handler = (u, opts) => {
+    seen.push(u);
     if (u.endsWith("/search/query")) return { value: [{ hitsContainers: [{ moreResultsAvailable: false, hits: [] }] }] };
-    if (u.includes("/me/chats")) return { value: [] };
     if (u.includes("/me/drive/root/delta")) {
-      assert.ok(u.includes("token=abc"), "uses the saved delta link");
+      assert.ok(u.includes("token=abc"), "OneDrive uses the saved delta link");
       return { value: [], "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=def" };
+    }
+    if (u.includes("/me/messages")) {
+      const since = Date.parse(/receivedDateTime ge ([^&\s]+)/.exec(u)![1]);
+      assert.ok(Date.now() - since < 15 * 60 * 1000, "email asks only for messages since the last scan (minus a 10 min overlap)");
+      return { value: [] };
+    }
+    if (u.endsWith("/$batch")) {
+      const reqs: { url: string }[] = JSON.parse(String(opts.body)).requests;
+      assert.ok(!reqs.some((r) => r.url.startsWith("/chats/")), "unchanged Teams chats are not re-read");
     }
     return graph(u, opts);
   };
   const snap = await refreshAll(cfg, "acc1");
-  assert.equal(snap.records.find((r) => r.name === "Plan.docx")?.gone, true);
-  assert.ok(snap.records.find((r) => r.name === "Mine.xlsx"), "shared-by-me items are kept from the saved scan");
+  const by = (n: string) => snap.records.find((r) => r.name === n);
+  assert.equal(by("Budget.xlsx")?.gone, true, "a file no longer shared with you is flagged");
+  assert.ok(by("Specs.pdf"), "email links found earlier are kept");
+  assert.ok(by("Invoice.pdf"), "attachments found earlier are kept");
+  assert.ok(by("Plan.docx")?.sources.includes("Teams chat"), "Teams finds are kept");
+  assert.ok(!by("Plan.docx")?.gone, "still mentioned in Teams, so not gone");
+  assert.ok(by("Mine.xlsx"), "shared-by-me items are kept from the saved scan");
+});
+
+test("a chat with a new message is re-read, asking only for messages since last time", async () => {
+  let asked = "";
+  handler = (u, opts) => {
+    if (u.includes("/me/chats")) return { value: [{ id: "C1", webUrl: "https://teams/C1", lastMessagePreview: { createdDateTime: new Date().toISOString() }, members: [{ userId: "ME", displayName: "Me" }, { userId: "U2", displayName: "Dana" }] }] };
+    if (u.endsWith("/$batch")) {
+      const reqs: { id: string; url: string }[] = JSON.parse(String(opts.body)).requests;
+      const chat = reqs.find((r) => r.url.startsWith("/chats/"));
+      if (chat) {
+        asked = chat.url;
+        return { responses: [{ id: chat.id, status: 200, body: { value: [{ id: "M9", messageType: "message", createdDateTime: new Date().toISOString(), from: { user: { id: "U2", displayName: "Dana" } },
+          body: { content: '<a href="https://c.sharepoint.com/sites/Ops/Shared%20Documents/New.docx">new one</a>' } }] } }] };
+      }
+    }
+    if (u.includes("/me/messages")) return { value: [] };
+    if (u.endsWith("/search/query")) return { value: [{ hitsContainers: [{ moreResultsAvailable: false, hits: [] }] }] };
+    if (u.includes("/me/drive/root/delta")) return { value: [], "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=ghi" };
+    return graph(u, opts);
+  };
+  const snap = await refreshAll(cfg, "acc1");
+  assert.match(asked, /\$filter=lastModifiedDateTime gt /);
+  assert.ok(snap.records.some((r) => r.url.includes("New.docx")), "the new Teams link is added");
+  assert.ok(snap.records.some((r) => r.name === "Plan.docx" && r.sources.includes("Teams chat")), "older Teams finds are still there");
+});
+
+test("'Rescan everything' makes the next refresh read the full window again", async () => {
+  const { resetIncrementalScans } = await import("../src/collect");
+  await resetIncrementalScans("acc1");
+  let full = false;
+  handler = (u, opts) => {
+    if (u.includes("/me/messages") && !u.includes("hasAttachments")) {
+      const since = Date.parse(/receivedDateTime ge ([^&\s]+)/.exec(u)![1]);
+      full = Date.now() - since > 29 * 864e5;
+    }
+    return graph(u, opts);
+  };
+  await refreshAll(cfg, "acc1");
+  assert.ok(full, "reads the whole look-back window");
 });

@@ -42,6 +42,8 @@ export interface RawRecord {
   location?: string;
   isFolder?: boolean;
   access?: Access[];
+  /** Which message (and link/attachment within it) this came from, so incremental scans don't double-count. */
+  sourceId?: string;
 }
 
 /** One file after merging every sighting of it. */

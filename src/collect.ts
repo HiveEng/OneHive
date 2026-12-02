@@ -226,112 +226,195 @@ async function collectSharedByMe(ctx: Ctx, cfg: Config, report: Report): Promise
   return { records, warnings, ok: !warnings.length };
 }
 
+// ---------- Incremental scan state (email + Teams) ----------
+// The first scan reads the whole look-back window; later scans only ask for what's new since the last one,
+// and add it to what was found before. "Rescan everything" (account menu) clears this.
+interface ScanState { lastScan: string | null; records: RawRecord[]; chats?: Record<string, string> }
+const MAX_STORED = 5000;
+const OVERLAP_MS = 10 * 60 * 1000; // re-read the last 10 minutes so nothing that arrived mid-scan slips through
+const SCAN_KEYS = ["emailLinks", "emailAttachments", "teamsChats"];
+
+/** Forget the email/Teams scan history so the next refresh reads everything again. */
+export async function resetIncrementalScans(accountId: string): Promise<void> {
+  await Promise.all(SCAN_KEYS.map((k) => store.del(store.ns(accountId, k))));
+}
+
+/** Combine stored and newly found records (new wins), drop ones outside the window, keep the newest. */
+function mergeStored(old: RawRecord[], fresh: RawRecord[], { notBefore, dropIds }: { notBefore?: string; dropIds?: Set<string> } = {}): RawRecord[] {
+  const byId = new Map<string, RawRecord>();
+  for (const r of [...old, ...fresh]) {
+    const id = r.sourceId || `${r.url}|${r.date}`;
+    if (dropIds && dropIds.has(id.split("|")[0])) continue;
+    byId.set(id, r);
+  }
+  return [...byId.values()]
+    .filter((r) => !notBefore || !r.date || r.date >= notBefore)
+    .sort((x, y) => String(y.date || "").localeCompare(String(x.date || "")))
+    .slice(0, MAX_STORED);
+}
+
+const shortTime = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
 // ---------- Outlook: links + attachments ----------
 async function collectEmail(ctx: Ctx, cfg: Config, report: Report, part: "links" | "attachments"): Promise<LaneResult> {
   const out: RawRecord[] = []; const warnings: string[] = [];
-  const since = new Date(Date.now() - cfg.emailLookbackDays * 864e5).toISOString();
+  const stateKey = store.ns(ctx.accountId, part === "links" ? "emailLinks" : "emailAttachments");
+  const state = await store.get<ScanState>(stateKey, { lastScan: null, records: [] });
+  const startedAt = new Date().toISOString();
+  const windowStart = new Date(Date.now() - cfg.emailLookbackDays * 864e5).toISOString();
+  const incremental = !!state.lastScan;
+  const since = incremental ? new Date(Date.parse(state.lastScan!) - OVERLAP_MS).toISOString() : windowStart;
+  const what = part === "links" ? "email for file links" : "email attachments";
+  report(incremental ? `Checking new ${what} since ${shortTime(state.lastScan!)}…` : `Reading ${what} (first full scan)…`);
+
   const mine = new Set([ctx.me.mail, ctx.me.userPrincipalName].filter((x): x is string => !!x).map((s) => s.toLowerCase()));
   const isMine = (p: Person | null) => !!p && !!p.email && mine.has(p.email);
   const notMe = (p: Person | null): p is Person => !!p && !mine.has(p.email);
   const emailContext = (m: Json, from: Person | null): Context =>
     ({ type: "email", title: m.subject || "(no subject)", url: m.webLink, date: m.receivedDateTime, who: from && (from.name || from.email) });
-
-  const sel = "id,subject,from,toRecipients,ccRecipients,receivedDateTime,body,webLink";
   let n = 0;
-  if (part === "links") try {
-    const it = pages(
-      `/me/messages?$filter=receivedDateTime ge ${since}&$orderby=receivedDateTime desc&$select=${sel}&$top=50`,
-      { max: cfg.maxEmails, headers: { Prefer: 'outlook.body-content-type="html"' } },
-    );
-    for await (const m of it) {
-      if (++n % 50 === 0) report(`Reading email for file links… ${n} messages`);
-      const links = extractFileLinks(m.body?.content);
-      if (!links.length) continue;
+  const counted = () => { if (++n % 25 === 0) report(incremental ? `Checking new ${what}… ${n} new messages` : `Reading ${what}… ${n} messages`); };
+
+  if (part === "links") {
+    const sel = "id,subject,from,toRecipients,ccRecipients,receivedDateTime,body,webLink";
+    try {
+      const it = pages(
+        `/me/messages?$filter=receivedDateTime ge ${since}&$orderby=receivedDateTime desc&$select=${sel}&$top=50`,
+        { max: cfg.maxEmails, headers: { Prefer: 'outlook.body-content-type="html"' } },
+      );
+      for await (const m of it) {
+        counted();
+        const links = extractFileLinks(m.body?.content);
+        if (!links.length) continue;
+        const from = cleanSender(m.from?.emailAddress);
+        const fromMe = isMine(from);
+        const recips = [...(m.toRecipients || []), ...(m.ccRecipients || [])].map((r: Json) => cleanSender(r.emailAddress)).filter(notMe);
+        for (const l of links) {
+          out.push({
+            sourceId: `${m.id}|${l.url}`,
+            url: l.url, name: nameFromUrl(l.url, l.text),
+            direction: fromMe ? "out" : "in",
+            people: fromMe ? recips : from ? [from] : [],
+            date: m.receivedDateTime,
+            source: SOURCES.EMAIL_LINK,
+            location: siteFromUrl(l.url),
+            context: emailContext(m, from),
+          });
+        }
+      }
+    } catch (e) { warn(warnings, "Outlook messages", e); }
+  } else {
+    // Attachments (metadata only: file contents are never downloaded)
+    const attSel = "id,subject,from,toRecipients,receivedDateTime,webLink";
+    const attUrl = (inner: string) => `/me/messages?$filter=hasAttachments eq true and receivedDateTime ge ${since}&$orderby=receivedDateTime desc&$select=${attSel}&$expand=attachments(${inner})&$top=25`;
+    const handle = (m: Json) => {
+      counted();
       const from = cleanSender(m.from?.emailAddress);
       const fromMe = isMine(from);
-      const recips = [...(m.toRecipients || []), ...(m.ccRecipients || [])].map((r: Json) => cleanSender(r.emailAddress)).filter(notMe);
-      for (const l of links) {
+      const recips = (m.toRecipients || []).map((r: Json) => cleanSender(r.emailAddress)).filter(notMe);
+      for (const a of m.attachments || []) {
+        if (a.isInline) continue;
+        const name: string = a.name || "attachment";
+        const isImg = /^image\//i.test(a.contentType || "");
+        if (isImg && (a.size || 0) < 40000) continue; // signature logos
+        if (/^(winmail\.dat|smime\.p7s)$/i.test(name)) continue;
         out.push({
-          url: l.url, name: nameFromUrl(l.url, l.text),
+          sourceId: `${m.id}|${a.id || name}`,
+          attachmentKey: `${name.toLowerCase()}|${a.size || 0}`,
+          url: m.webLink, name,
           direction: fromMe ? "out" : "in",
           people: fromMe ? recips : from ? [from] : [],
           date: m.receivedDateTime,
-          source: SOURCES.EMAIL_LINK,
-          location: siteFromUrl(l.url),
+          source: SOURCES.EMAIL_ATTACHMENT,
+          location: "Outlook",
           context: emailContext(m, from),
         });
       }
+    };
+    try {
+      for await (const m of pages(attUrl("$select=id,name,size,contentType,isInline"), { max: cfg.maxEmails })) handle(m);
+    } catch (e) {
+      if (statusOf(e) === 400) {
+        try { for await (const m of pages(attUrl("$select=id,name,size,isInline"), { max: Math.min(cfg.maxEmails, 300) })) handle(m); }
+        catch (e2) { warn(warnings, "Email attachments", e2); }
+      } else warn(warnings, "Email attachments", e);
     }
-  } catch (e) { warn(warnings, "Outlook messages", e); }
-
-  if (part === "links") return { records: out, warnings, ok: !warnings.length };
-
-  // Attachments (metadata only: file contents are never downloaded)
-  report("Collecting email attachments…");
-  const attSel = "id,subject,from,toRecipients,receivedDateTime,webLink";
-  const attUrl = (inner: string) => `/me/messages?$filter=hasAttachments eq true and receivedDateTime ge ${since}&$orderby=receivedDateTime desc&$select=${attSel}&$expand=attachments(${inner})&$top=25`;
-  const handle = (m: Json) => {
-    const from = cleanSender(m.from?.emailAddress);
-    const fromMe = isMine(from);
-    const recips = (m.toRecipients || []).map((r: Json) => cleanSender(r.emailAddress)).filter(notMe);
-    for (const a of m.attachments || []) {
-      if (a.isInline) continue;
-      const name: string = a.name || "attachment";
-      const isImg = /^image\//i.test(a.contentType || "");
-      if (isImg && (a.size || 0) < 40000) continue; // signature logos
-      if (/^(winmail\.dat|smime\.p7s)$/i.test(name)) continue;
-      out.push({
-        attachmentKey: `${name.toLowerCase()}|${a.size || 0}`,
-        url: m.webLink, name,
-        direction: fromMe ? "out" : "in",
-        people: fromMe ? recips : from ? [from] : [],
-        date: m.receivedDateTime,
-        source: SOURCES.EMAIL_ATTACHMENT,
-        location: "Outlook",
-        context: emailContext(m, from),
-      });
-    }
-  };
-  try {
-    for await (const m of pages(attUrl("$select=id,name,size,contentType,isInline"), { max: cfg.maxEmails })) handle(m);
-  } catch (e) {
-    if (statusOf(e) === 400) {
-      try { for await (const m of pages(attUrl("$select=id,name,size,isInline"), { max: Math.min(cfg.maxEmails, 300) })) handle(m); }
-      catch (e2) { warn(warnings, "Email attachments", e2); }
-    } else warn(warnings, "Email attachments", e);
   }
-  return { records: out, warnings, ok: !warnings.length };
+
+  const records = mergeStored(state.records, out, { notBefore: windowStart });
+  // Only move the bookmark forward when the scan completed, so a failed scan is retried next time.
+  if (!warnings.length) await store.set(stateKey, { lastScan: startedAt, records });
+  if (incremental) report(`${n} new message${n === 1 ? "" : "s"} checked`);
+  return { records, warnings, ok: !warnings.length };
 }
 
 // ---------- Teams chats ----------
 async function collectTeams(ctx: Ctx, cfg: Config, report: Report): Promise<LaneResult> {
   const out: RawRecord[] = []; const warnings: string[] = [];
   if (!cfg.scanTeamsChats) return { records: out, warnings, ok: true };
+  const stateKey = store.ns(ctx.accountId, "teamsChats");
+  const state = await store.get<ScanState>(stateKey, { lastScan: null, records: [], chats: {} });
+  const seenChats = state.chats || {};
+  const startedAt = new Date().toISOString();
+
   report("Listing your Teams chats…");
   const chats: Json[] = [];
+  const tries = [
+    "/me/chats?$expand=members,lastMessagePreview&$orderby=lastMessagePreview/createdDateTime desc&$top=50",
+    "/me/chats?$expand=members,lastMessagePreview&$top=50",
+    "/me/chats?$expand=members&$top=50",
+  ];
   try {
-    try {
-      for await (const c of pages("/me/chats?$expand=members&$orderby=lastMessagePreview/createdDateTime desc&$top=50", { max: cfg.maxChats })) chats.push(c);
-    } catch (e) {
-      if (statusOf(e) !== 400) throw e;
-      for await (const c of pages("/me/chats?$expand=members&$top=50", { max: cfg.maxChats })) chats.push(c);
+    for (let i = 0; ; i++) {
+      try { for await (const c of pages(tries[i], { max: cfg.maxChats })) chats.push(c); break; }
+      catch (e) { if (statusOf(e) !== 400 || i === tries.length - 1) throw e; chats.length = 0; }
     }
-  } catch (e) { warn(warnings, "Teams chats", e); return { records: out, warnings, ok: false }; }
+  } catch (e) { warn(warnings, "Teams chats", e); return { records: state.records, warnings, ok: false }; }
 
-  const res = await batchGet(
-    chats.map((c, i) => ({ id: i, url: `/chats/${c.id}/messages?$top=50` })),
+  // Only open chats with something new since the last scan.
+  const lastActivity = (c: Json): string | null => c.lastMessagePreview?.createdDateTime || null;
+  const changed = chats.filter((c) => {
+    const seen = seenChats[c.id];
+    const last = lastActivity(c);
+    return !seen || !last || last > seen;
+  });
+  const incremental = !!state.lastScan;
+  report(incremental
+    ? (changed.length ? `${changed.length} chat${changed.length === 1 ? "" : "s"} with new messages…` : "No new chat messages")
+    : `Reading Teams chats (first full scan)…`);
+
+  const msgUrl = (c: Json, filtered: boolean) => {
+    const seen = seenChats[c.id];
+    return filtered && seen
+      ? `/chats/${c.id}/messages?$top=50&$orderby=lastModifiedDateTime desc&$filter=lastModifiedDateTime gt ${new Date(Date.parse(seen) - OVERLAP_MS).toISOString()}`
+      : `/chats/${c.id}/messages?$top=50`;
+  };
+  const fetchAll = async (list: Json[], filtered: boolean) => batchGet(
+    list.map((c, i) => ({ id: i, url: msgUrl(c, filtered) })),
     (d, t) => report(`Reading Teams chats… ${d}/${t}`),
-  ).catch((e) => { warn(warnings, "Teams messages", e); return new Map<string, { status: number; body: Json }>(); });
+  );
+  let res = new Map<string, { status: number; body: Json }>();
+  try {
+    res = await fetchAll(changed, true);
+    // If the filtered form isn't accepted, read those chats' latest messages instead (duplicates are merged away).
+    const rejected = changed.map((c, i) => ({ c, i })).filter(({ i }) => res.get(String(i))?.status === 400);
+    if (rejected.length) {
+      const retry = await fetchAll(rejected.map((x) => x.c), false);
+      rejected.forEach(({ i }, j) => { const r = retry.get(String(j)); if (r) res.set(String(i), r); });
+    }
+  } catch (e) { warn(warnings, "Teams messages", e); }
 
-  chats.forEach((chat, i) => {
+  const deleted = new Set<string>();
+  changed.forEach((chat, i) => {
     const r = res.get(String(i));
     if (!r || r.status !== 200) return;
+    seenChats[chat.id] = lastActivity(chat) || startedAt;
     const others: Person[] = (chat.members || []).filter((m: Json) => m.userId !== ctx.me.id)
       .map((m: Json) => ({ name: m.displayName || "", email: String(m.email || "").toLowerCase() }));
     const label = chat.topic || others.map((o) => o.name).filter(Boolean).slice(0, 4).join(", ") || "Chat";
     for (const msg of r.body.value || []) {
+      if (msg.deletedDateTime) { deleted.add(msg.id); continue; }
       if (msg.messageType && msg.messageType !== "message") continue;
-      if (msg.deletedDateTime) continue;
       const u = msg.from?.user;
       const fromMe = !!u && u.id === ctx.me.id;
       const sender: Person | null = u ? { name: u.displayName || "", email: "" } : null;
@@ -346,16 +429,19 @@ async function collectTeams(ctx: Ctx, cfg: Config, report: Report): Promise<Lane
       for (const a of msg.attachments || []) {
         if (a.contentType === "reference" && a.contentUrl) {
           seen.add(normUrl(a.contentUrl));
-          out.push({ ...base, url: a.contentUrl, name: a.name || nameFromUrl(a.contentUrl), location: siteFromUrl(a.contentUrl) });
+          out.push({ ...base, sourceId: `${msg.id}|${a.contentUrl}`, url: a.contentUrl, name: a.name || nameFromUrl(a.contentUrl), location: siteFromUrl(a.contentUrl) });
         }
       }
       for (const l of extractFileLinks(msg.body?.content)) {
         if (seen.has(normUrl(l.url))) continue;
-        out.push({ ...base, url: l.url, name: nameFromUrl(l.url, l.text), location: siteFromUrl(l.url) });
+        out.push({ ...base, sourceId: `${msg.id}|${l.url}`, url: l.url, name: nameFromUrl(l.url, l.text), location: siteFromUrl(l.url) });
       }
     }
   });
-  return { records: out, warnings, ok: !warnings.length };
+
+  const records = mergeStored(state.records, out, { dropIds: deleted });
+  if (!warnings.length) await store.set(stateKey, { lastScan: startedAt, records, chats: seenChats });
+  return { records, warnings, ok: !warnings.length };
 }
 
 // ---------- Turn raw links into real files ----------

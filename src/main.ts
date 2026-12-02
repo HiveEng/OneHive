@@ -1,7 +1,7 @@
 // OneHive UI: summary cards, ribbon filters, the file list, and start-up.
 import { config as cfg, isConfigured } from "./config";
 import { initAuth, signIn, signOut, canSignIn } from "./auth";
-import { refreshAll, type LaneStatus } from "./collect";
+import { refreshAll, resetIncrementalScans, type LaneStatus } from "./collect";
 import * as store from "./store";
 import { SOURCES, KIND_LABELS, matchesQuery, personKey } from "./model";
 import { demoSnapshot } from "./demo";
@@ -130,6 +130,7 @@ function renderAccount(): void {
   el.innerHTML = `<button class="avatar ${demo ? "demo" : ""}" id="avatarBtn" title="${esc(name)}">${demo ? icon("sparkles", 15) : esc(initials(name))}</button>
     <div class="menu" id="acctMenu" hidden>
       <div class="who"><b>${esc(name)}</b><small>${esc(sub)}</small></div>
+      ${!demo ? `<button id="rescanBtn" title="Read all email and Teams chats again, instead of only what's new">${icon("search", 16)} Rescan everything</button>` : ""}
       ${isDesktop ? `<button id="updatesBtn">${icon("refresh-cw", 16)} Check for updates</button>` : ""}
       <button id="signOutBtn">${icon(demo ? "x" : "log-out", 16)} ${demo ? "Exit demo" : "Sign out"}</button>
       ${S.version ? `<div class="menu-foot muted">OneHive ${esc(S.version)}</div>` : ""}
@@ -139,6 +140,14 @@ function renderAccount(): void {
   if (updatesBtn) updatesBtn.onclick = async () => {
     menu.hidden = true; toast("Checking for updates…");
     const msg = await checkForUpdates({ manual: true }); if (msg) toast(msg);
+  };
+  const rescanBtn = $maybe("rescanBtn");
+  if (rescanBtn) rescanBtn.onclick = async () => {
+    menu.hidden = true;
+    if (S.busy) { toast("A refresh is already running"); return; }
+    await resetIncrementalScans(S.accountId);
+    toast("Rescanning all email and Teams chats…");
+    void refresh();
   };
   $("avatarBtn").onclick = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; };
   $("signOutBtn").onclick = () => {
