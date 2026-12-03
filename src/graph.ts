@@ -58,14 +58,23 @@ export async function* pages(path: string, { max = Infinity, headers }: { max?: 
 
 export interface BatchResult { status: number; body: Json }
 
-/** Run GET requests through /$batch, 20 at a time. Returns Map(id -> {status, body}). */
+/**
+ * Run GET requests through /$batch, 20 per batch, `concurrency` batches at a time.
+ * Throttled requests (429/503) are retried. Returns Map(id -> {status, body}).
+ */
 export async function batchGet(
   requests: { id: string | number; url: string; headers?: Record<string, string> }[],
   onProgress?: (done: number, total: number) => void,
+  { concurrency = 1 }: { concurrency?: number } = {},
 ): Promise<Map<string, BatchResult>> {
   const out = new Map<string, BatchResult>();
+  const chunks: { id: string; method: string; url: string; headers?: Record<string, string> }[][] = [];
   for (let i = 0; i < requests.length; i += 20) {
-    let chunk = requests.slice(i, i + 20).map((r) => ({ id: String(r.id), method: "GET", url: r.url, headers: r.headers }));
+    chunks.push(requests.slice(i, i + 20).map((r) => ({ id: String(r.id), method: "GET", url: r.url, headers: r.headers })));
+  }
+  let done = 0;
+  const runChunk = async (first: (typeof chunks)[number]) => {
+    let chunk = first;
     for (let attempt = 0; chunk.length && attempt < 4; attempt++) {
       const j: Json = await gfetch("/$batch", { method: "POST", body: { requests: chunk } });
       const retry: typeof chunk = [];
@@ -82,8 +91,13 @@ export async function batchGet(
       chunk = retry;
       if (chunk.length) await sleep(wait * 1000);
     }
-    onProgress?.(Math.min(i + 20, requests.length), requests.length);
-  }
+    done += first.length;
+    onProgress?.(done, requests.length);
+  };
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, chunks.length)) }, async () => {
+    while (next < chunks.length) await runChunk(chunks[next++]);
+  }));
   return out;
 }
 

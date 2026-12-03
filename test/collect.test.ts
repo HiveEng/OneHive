@@ -28,7 +28,7 @@ const graph: Handler = (u, opts) => {
   }
   if (u.includes("/insights/shared") || u.includes("/drive/sharedWithMe")) return [{ error: { code: "Gone", message: "retired" } }, 410];
   if (u.includes("/me/drive/root/delta")) {
-    assert.equal((opts.headers as Record<string, string>).Prefer, "hierarchicalsharing");
+    assert.match((opts.headers as Record<string, string>).Prefer, /hierarchicalsharing.*deltashowsharingchanges/);
     return { value: [
       { id: "R", root: {} },
       { id: "M1", name: "Mine.xlsx", webUrl: "https://c-my.sharepoint.com/personal/me_c_com/Documents/Mine.xlsx", file: {}, shared: { scope: "users", sharedDateTime: "2026-11-25T00:00:00Z" }, parentReference: { path: "/drive/root:/Clients" } },
@@ -121,6 +121,7 @@ test("the next refresh only reads what's new, keeps earlier finds, and notices u
     if (u.endsWith("/$batch")) {
       const reqs: { url: string }[] = JSON.parse(String(opts.body)).requests;
       assert.ok(!reqs.some((r) => r.url.startsWith("/chats/")), "unchanged Teams chats are not re-read");
+      assert.ok(!reqs.some((r) => r.url.includes("/permissions")), "unchanged shared files are not re-checked");
     }
     return graph(u, opts);
   };
@@ -200,4 +201,38 @@ test("lengthening the email period runs one full scan to fill the gap", async ()
   await refreshAll({ ...cfg, emailLookbackDays: 365 }, "acc1");
   const starts = queries.map((q) => /receivedDateTime ge ([^&\s]+)/.exec(q)?.[1]).filter(Boolean).map((d) => Date.parse(d!));
   assert.ok(starts.some((t) => Date.now() - t > 360 * 864e5), "reads back a full year");
+});
+
+test("shared by me: only files whose sharing changed are re-checked; a daily full check is the safety net", async () => {
+  const store = await import("../src/store");
+  const checked: string[] = [];
+  const delta = (items: unknown[]) => ({ value: items, "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=" + Math.random() });
+  const base = (u: string, opts: RequestInit) => {
+    if (u.endsWith("/$batch")) {
+      const reqs: { url: string }[] = JSON.parse(String(opts.body)).requests;
+      for (const r of reqs) if (r.url.includes("/permissions")) checked.push(r.url.split("/")[4]);
+    }
+    return graph(u, opts);
+  };
+
+  // OneDrive flags M1's sharing as changed (and an edit to an unshared file is ignored).
+  handler = (u, opts) => u.includes("/me/drive/root/delta")
+    ? delta([{ id: "M1", name: "Mine.xlsx", webUrl: "w", file: {}, "@microsoft.graph.sharedChanged": "True", shared: { sharedDateTime: "2026-11-25T00:00:00Z" }, parentReference: { path: "/drive/root:/Clients" } }])
+    : base(u, opts);
+  await refreshAll(cfg, "acc1");
+  assert.deepEqual(checked, ["M1"], "only the changed file's access is looked up");
+
+  // A day later, everything is checked again even with no changes reported.
+  const key = store.ns("acc1", "deltaState");
+  const st = await store.get<{ lastFullCheck?: string }>(key, {});
+  await store.set(key, { ...st, lastFullCheck: new Date(Date.now() - 25 * 3600 * 1000).toISOString() });
+  checked.length = 0;
+  handler = (u, opts) => u.includes("/me/drive/root/delta") ? delta([]) : base(u, opts);
+  await refreshAll(cfg, "acc1");
+  assert.ok(checked.includes("M1"), "the daily full check looks at every shared file");
+
+  // ...and right after that, nothing is re-checked.
+  checked.length = 0;
+  await refreshAll(cfg, "acc1");
+  assert.equal(checked.length, 0);
 });

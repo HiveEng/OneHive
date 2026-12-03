@@ -143,8 +143,17 @@ async function collectSharedWithMe(ctx: Ctx, report: Report): Promise<LaneResult
 interface SharedItem {
   id: string; name: string; webUrl: string; isFolder: boolean;
   sharedDateTime: string | null; lastModifiedDateTime: string; path: string; access: Access[];
+  /** When this file's access list was last fetched. */
+  checkedAt?: string;
 }
-interface DeltaState { driveId?: string; link: string | null; items: Record<string, SharedItem> }
+interface DeltaState {
+  driveId?: string;
+  link: string | null;
+  items: Record<string, SharedItem>;
+  /** When every shared file's access list was last checked (a daily safety net). */
+  lastFullCheck?: string;
+}
+const FULL_CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
 
 async function collectSharedByMe(ctx: Ctx, cfg: Config, report: Report): Promise<LaneResult> {
   const warnings: string[] = [];
@@ -155,11 +164,13 @@ async function collectSharedByMe(ctx: Ctx, cfg: Config, report: Report): Promise
   const select = "id,name,webUrl,file,folder,size,shared,deleted,root,lastModifiedDateTime,parentReference";
   const startUrl = `/me/drive/root/delta?$select=${select}`;
   let url: string | null = state.link || startUrl;
-  let scanned = 0; const recheck = new Set<string>();
+  let scanned = 0;
+  const recheck = new Set<string>(); // files whose sharing (may have) changed since the last scan
   for (let guard = 0; url && guard < 5000; guard++) {
     let j: Json;
     try {
-      j = await gfetch(url, { headers: { Prefer: "hierarchicalsharing" } });
+      // deltashowsharingchanges: OneDrive marks files whose sharing changed, so only those get re-checked.
+      j = await gfetch(url, { headers: { Prefer: "hierarchicalsharing, deltashowsharingchanges" } });
     } catch (e) {
       if (statusOf(e) === 410 && url !== startUrl) { // delta token expired: full resync
         state = { driveId: ctx.myDriveId, link: null, items: {} }; url = startUrl; continue;
@@ -171,16 +182,20 @@ async function collectSharedByMe(ctx: Ctx, cfg: Config, report: Report): Promise
       scanned++;
       if (it.root) continue;
       if (it.deleted) { delete state.items[it.id]; continue; }
+      const prev = state.items[it.id];
+      const sharingChanged = String(it["@microsoft.graph.sharedChanged"] ?? "").toLowerCase() === "true";
       if (it.shared) {
+        if (!prev || sharingChanged || prev.sharedDateTime !== (it.shared.sharedDateTime || null)) recheck.add(it.id);
         state.items[it.id] = {
           id: it.id, name: it.name, webUrl: it.webUrl, isFolder: !!it.folder,
           sharedDateTime: it.shared.sharedDateTime || null,
           lastModifiedDateTime: it.lastModifiedDateTime,
           path: String(it.parentReference?.path || "").replace(/^\/drive(s\/[^/]+)?\/root:?/, "") || "/",
-          access: state.items[it.id]?.access || [],
+          access: prev?.access || [],
+          checkedAt: prev?.checkedAt,
         };
-      } else if (state.items[it.id]) {
-        recheck.add(it.id); // changed; the permission check decides if it's still shared
+      } else if (prev) {
+        recheck.add(it.id); // no longer reported as shared; the permission check confirms
       }
     }
     report(`Scanning your OneDrive… ${scanned.toLocaleString()} items`);
@@ -188,18 +203,28 @@ async function collectSharedByMe(ctx: Ctx, cfg: Config, report: Report): Promise
     else url = j["@odata.nextLink"] || null;
   }
 
-  // Who has access? (one batched call per 20 items)
+  // Who has access? Only files whose sharing changed (or never checked) are looked up, plus a full
+  // re-check once a day as a safety net. Lookups go 20 per batch, 4 batches at a time.
   const items = state.items;
-  const ids = Object.values(items)
+  const now = Date.now();
+  const fullCheck = !state.lastFullCheck || now - Date.parse(state.lastFullCheck) > FULL_CHECK_EVERY_MS;
+  for (const x of Object.values(items)) if (!x.checkedAt) recheck.add(x.id);
+  const byRecent = Object.values(items)
     .sort((a, b) => String(b.sharedDateTime || b.lastModifiedDateTime).localeCompare(String(a.sharedDateTime || a.lastModifiedDateTime)))
     .map((x) => x.id);
-  const toCheck = [...new Set([...recheck, ...ids])].slice(0, cfg.maxSharedByMePermissionChecks);
-  if (toCheck.length) {
+  const toCheck = (fullCheck ? [...new Set([...recheck, ...byRecent])] : [...recheck].filter((id) => items[id]))
+    .slice(0, cfg.maxSharedByMePermissionChecks);
+  if (!toCheck.length) report("Sharing unchanged since last check");
+  else {
     try {
       const res = await batchGet(
         toCheck.map((id, i) => ({ id: i, url: `/me/drive/items/${id}/permissions` })),
-        (d, t) => report(`Checking who can access your shared files… ${d}/${t}`),
+        (d, t) => report(fullCheck
+          ? `Checking who can access your shared files… ${d}/${t}`
+          : `Checking ${t} file${t === 1 ? "" : "s"} with changed sharing… ${d}/${t}`),
+        { concurrency: 4 },
       );
+      const stamp = new Date().toISOString();
       toCheck.forEach((id, i) => {
         const r = res.get(String(i));
         if (!r || !items[id]) return;
@@ -207,8 +232,9 @@ async function collectSharedByMe(ctx: Ctx, cfg: Config, report: Report): Promise
         if (r.status !== 200) return;
         const access = (r.body.value || []).map(describePermission).filter((a: Access | null): a is Access => !!a);
         if (!access.length) delete items[id];
-        else items[id].access = access;
+        else { items[id].access = access; items[id].checkedAt = stamp; }
       });
+      if (fullCheck) state.lastFullCheck = stamp;
     } catch (e) { warn(warnings, "Sharing permissions", e); }
   }
   await store.set(key, state);
