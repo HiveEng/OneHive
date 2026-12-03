@@ -7,13 +7,13 @@ export interface Config {
   /** Entra app registration (Overview page). Not secrets: they only say which app and organization. */
   clientId: string;
   tenantId: string;
-  /** How far back to look in Outlook for file links and attachments. */
+  /** How far back to look in Outlook for file links and attachments. 0 = all mail. (Users can change this in Settings.) */
   emailLookbackDays: number;
   /** Safety cap on messages read in the first full scan (later scans only read new mail). */
   maxEmails: number;
-  /** Look for files and links shared in Teams chats. */
+  /** Look for files and links shared in Teams chats. (Users can change this in Settings.) */
   scanTeamsChats: boolean;
-  /** Most recent chats to scan. */
+  /** Most recent chats to scan. (Users can change this in Settings.) */
   maxChats: number;
   /** Shared files whose access list is fetched per refresh. */
   maxSharedByMePermissionChecks: number;
@@ -27,8 +27,8 @@ export const config: Config = {
   searchPlaceholder: "Play Hive & Seek…",
   clientId: "501e41c8-f538-4fbe-aa95-71273ae42823",
   tenantId: "2cc319ea-c91f-4964-92a2-807a20ffe7b6",
-  emailLookbackDays: 120,
-  maxEmails: 3000,
+  emailLookbackDays: 0,
+  maxEmails: 25000,
   scanTeamsChats: true,
   maxChats: 60,
   maxSharedByMePermissionChecks: 400,

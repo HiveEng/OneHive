@@ -229,7 +229,13 @@ async function collectSharedByMe(ctx: Ctx, cfg: Config, report: Report): Promise
 // ---------- Incremental scan state (email + Teams) ----------
 // The first scan reads the whole look-back window; later scans only ask for what's new since the last one,
 // and add it to what was found before. "Rescan everything" (account menu) clears this.
-interface ScanState { lastScan: string | null; records: RawRecord[]; chats?: Record<string, string> }
+interface ScanState {
+  lastScan: string | null;
+  records: RawRecord[];
+  chats?: Record<string, string>;
+  /** Email only: how far back the stored results reach ("all", or the window's start date). */
+  coveredFrom?: string;
+}
 const MAX_STORED = 5000;
 const OVERLAP_MS = 10 * 60 * 1000; // re-read the last 10 minutes so nothing that arrived mid-scan slips through
 const SCAN_KEYS = ["emailLinks", "emailAttachments", "teamsChats"];
@@ -275,15 +281,33 @@ async function scanMessages(
   }));
 }
 
+/** Date of the oldest message in the mailbox (for "All mail"); falls back to 2000 if Outlook won't say. */
+async function oldestMessageDate(): Promise<string> {
+  try {
+    const j: Json = await gfetch("/me/messages?$orderby=receivedDateTime asc&$top=1&$select=receivedDateTime");
+    const d = j?.value?.[0]?.receivedDateTime;
+    if (d) return new Date(Date.parse(d) - 864e5).toISOString();
+  } catch { /* fall through */ }
+  return "2000-01-01T00:00:00Z";
+}
+
 // ---------- Outlook: links + attachments ----------
 async function collectEmail(ctx: Ctx, cfg: Config, report: Report, part: "links" | "attachments"): Promise<LaneResult> {
   const out: RawRecord[] = []; const warnings: string[] = [];
   const stateKey = store.ns(ctx.accountId, part === "links" ? "emailLinks" : "emailAttachments");
   const state = await store.get<ScanState>(stateKey, { lastScan: null, records: [] });
   const startedAt = new Date().toISOString();
-  const windowStart = new Date(Date.now() - cfg.emailLookbackDays * 864e5).toISOString();
-  const incremental = !!state.lastScan;
-  const since = incremental ? new Date(Date.parse(state.lastScan!) - OVERLAP_MS).toISOString() : windowStart;
+  // emailLookbackDays = 0 means all mail.
+  const allMail = !cfg.emailLookbackDays;
+  const windowStart = allMail ? null : new Date(Date.now() - cfg.emailLookbackDays * 864e5).toISOString();
+  // Incremental only if what's stored already reaches back as far as the setting asks;
+  // if the setting was lengthened, do one full scan to fill the gap.
+  const covered = state.coveredFrom === "all" || (!!state.coveredFrom && !!windowStart && state.coveredFrom <= windowStart);
+  const incremental = !!state.lastScan && covered;
+  let since: string;
+  if (incremental) since = new Date(Date.parse(state.lastScan!) - OVERLAP_MS).toISOString();
+  else if (windowStart) since = windowStart;
+  else since = await oldestMessageDate();
   // A full first scan reads several date ranges at once. Outlook allows ~4 simultaneous requests per mailbox,
   // so links (full message bodies, the slow part) get 3 and attachments (small) get 1.
   const slices = incremental ? 1 : part === "links" ? 3 : 1;
@@ -363,9 +387,10 @@ async function collectEmail(ctx: Ctx, cfg: Config, report: Report, part: "links"
     }
   }
 
-  const records = mergeStored(state.records, out, { notBefore: windowStart });
+  const records = mergeStored(state.records, out, { notBefore: windowStart ?? undefined });
   // Only move the bookmark forward when the scan completed, so a failed scan is retried next time.
-  if (!warnings.length) await store.set(stateKey, { lastScan: startedAt, records });
+  const coveredFrom = incremental ? state.coveredFrom : allMail ? "all" : windowStart!;
+  if (!warnings.length) await store.set(stateKey, { lastScan: startedAt, records, coveredFrom });
   if (incremental) report(`${n} new message${n === 1 ? "" : "s"} checked`);
   return { records, warnings, ok: !warnings.length };
 }

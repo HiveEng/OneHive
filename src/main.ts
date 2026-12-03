@@ -9,6 +9,7 @@ import { icon, isIconName, type IconName } from "./icons";
 import { isDesktop, routeLinks, startUpdateChecks, checkForUpdates, onUpdateState, showPendingUpdate, appVersion } from "./desktop";
 import type { Account, FileRecord, Kind, Snapshot } from "./types";
 import type { Update } from "@tauri-apps/plugin-updater";
+import { loadSettings, saveSettings, effectiveConfig, EMAIL_HISTORY_OPTIONS, CHAT_OPTIONS, emailHistoryLabel, type UserSettings } from "./settings";
 
 // ---------- DOM helpers ----------
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -130,6 +131,7 @@ function renderAccount(): void {
   el.innerHTML = `<button class="avatar ${demo ? "demo" : ""}" id="avatarBtn" title="${esc(name)}">${demo ? icon("sparkles", 15) : esc(initials(name))}</button>
     <div class="menu" id="acctMenu" hidden>
       <div class="who"><b>${esc(name)}</b><small>${esc(sub)}</small></div>
+      <button id="menuSettingsBtn">${icon("settings", 16)} Settings</button>
       ${!demo ? `<button id="rescanBtn" title="Read all email and Teams chats again, instead of only what's new">${icon("search", 16)} Rescan everything</button>` : ""}
       ${isDesktop ? `<button id="updatesBtn">${icon("refresh-cw", 16)} Check for updates</button>` : ""}
       <button id="signOutBtn">${icon(demo ? "x" : "log-out", 16)} ${demo ? "Exit demo" : "Sign out"}</button>
@@ -141,6 +143,7 @@ function renderAccount(): void {
     menu.hidden = true; toast("Checking for updates…");
     const msg = await checkForUpdates({ manual: true }); if (msg) toast(msg);
   };
+  $("menuSettingsBtn").onclick = () => { menu.hidden = true; openSettings(); };
   const rescanBtn = $maybe("rescanBtn");
   if (rescanBtn) rescanBtn.onclick = async () => {
     menu.hidden = true;
@@ -311,6 +314,80 @@ function setTheme(dark: boolean): void {
   btn.title = dark ? "Switch to light theme" : "Switch to dark theme";
 }
 
+// ---------- settings ----------
+function applyDensity(s: UserSettings = loadSettings()): void {
+  document.body.classList.toggle("compact", s.density === "compact");
+}
+
+function openSettings(): void {
+  if (document.querySelector(".modal-back.settings")) return;
+  const cur = loadSettings();
+  const back = document.createElement("div");
+  back.className = "modal-back settings";
+  const opts = (list: [number, string][], v: number) => list.map(([n, l]) => `<option value="${n}" ${n === v ? "selected" : ""}>${esc(l)}</option>`).join("");
+  back.innerHTML = `<div class="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+    <div class="modal-head"><span class="modal-icon">${icon("settings", 20)}</span>
+      <div><h2 id="setTitle">Settings</h2><p class="muted">Saved on this PC for your account.</p></div></div>
+
+    <section class="set-group">
+      <h3>List layout</h3>
+      <div class="seg" role="radiogroup" aria-label="List layout">
+        <button type="button" role="radio" data-density="comfortable" aria-checked="${cur.density === "comfortable"}">${icon("rows-3", 16)} Comfortable</button>
+        <button type="button" role="radio" data-density="compact" aria-checked="${cur.density === "compact"}">${icon("rows-4", 16)} Compact</button>
+      </div>
+      <p class="muted small">Comfortable shows where each file was mentioned and who can open it. Compact shows one line per file.</p>
+    </section>
+
+    <section class="set-group">
+      <h3>Email</h3>
+      <label class="set-row">How far back to look <select id="setEmail">${opts(EMAIL_HISTORY_OPTIONS, cur.emailLookbackDays)}</select></label>
+      <p class="muted small">Choosing a longer period runs one full email scan to fill the gap; after that, refreshes only read new mail.</p>
+    </section>
+
+    <section class="set-group">
+      <h3>Teams</h3>
+      <label class="set-check"><input type="checkbox" id="setTeams" ${cur.scanTeamsChats ? "checked" : ""}> Look for files shared in Teams chats</label>
+      <label class="set-row">Chats to check <select id="setChats" ${cur.scanTeamsChats ? "" : "disabled"}>${opts(CHAT_OPTIONS, cur.maxChats)}</select></label>
+    </section>
+
+    <div class="modal-buttons"><button type="button" data-act="cancel">Cancel</button>
+      <button type="button" class="primary" data-act="save">Save</button></div>
+  </div>`;
+  document.body.append(back);
+  let density = cur.density;
+  const segs = back.querySelectorAll<HTMLButtonElement>("[data-density]");
+  segs.forEach((b) => b.onclick = () => {
+    density = b.dataset.density as UserSettings["density"];
+    segs.forEach((x) => x.setAttribute("aria-checked", String(x === b)));
+    applyDensity({ ...cur, density }); // preview straight away
+  });
+  const teams = back.querySelector<HTMLInputElement>("#setTeams")!;
+  const chats = back.querySelector<HTMLSelectElement>("#setChats")!;
+  teams.onchange = () => { chats.disabled = !teams.checked; };
+  const close = () => { applyDensity(); back.remove(); };
+  back.querySelector<HTMLButtonElement>('[data-act="cancel"]')!.onclick = close;
+  back.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+  back.addEventListener("mousedown", (e) => { if (e.target === back) close(); });
+  back.querySelector<HTMLButtonElement>('[data-act="save"]')!.onclick = () => {
+    const next: UserSettings = {
+      density,
+      emailLookbackDays: Number(back.querySelector<HTMLSelectElement>("#setEmail")!.value),
+      scanTeamsChats: teams.checked,
+      maxChats: Number(chats.value),
+    };
+    saveSettings(next);
+    back.remove();
+    applyDensity(next);
+    const scanChanged = next.emailLookbackDays !== cur.emailLookbackDays || next.scanTeamsChats !== cur.scanTeamsChats || next.maxChats !== cur.maxChats;
+    if (scanChanged && S.mode === "live") {
+      const longer = next.emailLookbackDays === 0 ? cur.emailLookbackDays !== 0 : cur.emailLookbackDays !== 0 && next.emailLookbackDays > cur.emailLookbackDays;
+      toast(longer ? `Saved. Scanning email: ${emailHistoryLabel(next.emailLookbackDays).toLowerCase()}…` : "Saved. Refreshing…");
+      void refresh();
+    } else toast("Settings saved");
+  };
+  back.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+}
+
 // ---------- welcome ----------
 function showWelcome(): void {
   document.body.classList.add("signed-out");
@@ -383,7 +460,7 @@ async function refresh(): Promise<void> {
   // First scan: fill the list in as each source finishes. Later refreshes keep the current list until done.
   const firstScan = !S.snapshot || !S.snapshot.records.length;
   try {
-    S.snapshot = await refreshAll(cfg, S.accountId, (status: LaneStatus) => {
+    S.snapshot = await refreshAll(effectiveConfig(), S.accountId, (status: LaneStatus) => {
       prog.innerHTML = Object.entries(status).map(([k, v]) =>
         `<div class="lane ${v === "Done" ? "done" : ""}"><span class="dot"></span><b>${esc(LANE_NAMES[k] || k)}</b><span class="muted">${esc(v)}</span></div>`).join("");
       S.statusMsg = Object.values(status).find((v) => v !== "Done") || "Finishing…";
@@ -491,6 +568,8 @@ async function boot(): Promise<void> {
     if (isIconName(name)) el.innerHTML = icon(name, Number(el.dataset.size) || 16);
   });
   setTheme(document.documentElement.classList.contains("dark"));
+  applyDensity();
+  $("settingsBtn").onclick = openSettings;
   $("themeBtn").onclick = () => setTheme(!document.documentElement.classList.contains("dark"));
   wire();
   if (isDesktop) {

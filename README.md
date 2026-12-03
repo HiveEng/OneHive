@@ -76,6 +76,8 @@ Settings (app name, Entra IDs, scan limits) are in `src/config.ts`.
 - **Group by** date, person, where it came from, or file type. **Filter** by person, type and time range.
 - **☆ Pin** keeps important files at the top. **✎ Note** adds a private note (it's searchable).
 - **Export CSV** downloads whatever you're currently looking at.
+- **Settings** (gear icon, top right): list layout (**Comfortable** or **Compact**, one line per file), how far back to read email (3 months to **All mail**, the default), and whether and how many Teams chats to check. Choosing a longer email period runs one full scan to fill the gap; after that, refreshes only read new mail.
+- **Rescan everything** (account menu): forget the email/Teams scan history and read it all again.
 - **Light / dark theme:** use the moon/sun button in the top bar. Your choice is remembered; the first time, OneHive follows your Windows setting.
 
 ---
@@ -103,7 +105,8 @@ Why not just call `sharedWithMe`? Microsoft deprecated `/me/drive/sharedWithMe` 
 index.html            app shell
 src/
   main.ts             UI: cards, ribbon, list, start-up
-  config.ts           settings (app name, Entra IDs, scan limits)
+  config.ts           defaults (app name, Entra IDs, scan limits)
+  settings.ts         user settings (Settings dialog), stored per PC
   types.ts            shared data shapes
   collect.ts          Microsoft Graph collectors + refresh
   model.ts            parsing, merging, gone-detection (no network)

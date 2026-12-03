@@ -66,7 +66,7 @@ globalThis.fetch = (async (url: string | URL, opts: RequestInit = {}) => {
   if (u.includes("/me/messages")) {
     messageQueries.push(u);
     const f = /\$filter=([^&]*)/.exec(u)?.[1] || "";
-    if (u.includes("$orderby=receivedDateTime") && !f.startsWith("receivedDateTime")) {
+    if (f && u.includes("$orderby=receivedDateTime") && !f.startsWith("receivedDateTime")) {
       return J({ error: { code: "InefficientFilter", message: "The restriction or sort order is too complex for this operation." } }, 400);
     }
   }
@@ -171,4 +171,33 @@ test("'Rescan everything' makes the next refresh read the full window again", as
   };
   await refreshAll(cfg, "acc1");
   assert.ok(full, "reads the whole look-back window");
+});
+
+test("'All mail' starts from the oldest message, then later refreshes are incremental", async () => {
+  const queries: string[] = [];
+  handler = (u, opts) => { if (u.includes("/me/messages")) queries.push(u); return graph(u, opts); };
+  const all = { ...cfg, emailLookbackDays: 0 };
+  await refreshAll(all, "acc1");
+  assert.ok(queries.some((q) => q.includes("$orderby=receivedDateTime asc&$top=1")), "asks Outlook for the oldest message");
+  assert.ok(queries.some((q) => q.includes("receivedDateTime ge 2026-11-29")), "scans from just before the oldest message (Nov 30 in the fake mailbox)");
+
+  queries.length = 0;
+  await refreshAll(all, "acc1");
+  assert.ok(!queries.some((q) => q.includes("$orderby=receivedDateTime asc")), "no oldest-message lookup once covered");
+  assert.ok(queries.filter((q) => q.includes("receivedDateTime ge")).every((q) => Date.now() - Date.parse(/receivedDateTime ge ([^&\s]+)/.exec(q)![1]) < 15 * 60 * 1000), "incremental");
+
+  queries.length = 0;
+  await refreshAll({ ...cfg, emailLookbackDays: 365 }, "acc1");
+  assert.ok(queries.filter((q) => q.includes("receivedDateTime ge")).every((q) => Date.now() - Date.parse(/receivedDateTime ge ([^&\s]+)/.exec(q)![1]) < 15 * 60 * 1000), "a shorter period stays incremental");
+});
+
+test("lengthening the email period runs one full scan to fill the gap", async () => {
+  const { resetIncrementalScans } = await import("../src/collect");
+  await resetIncrementalScans("acc1");
+  await refreshAll({ ...cfg, emailLookbackDays: 30 }, "acc1");
+  const queries: string[] = [];
+  handler = (u, opts) => { if (u.includes("/me/messages")) queries.push(u); return graph(u, opts); };
+  await refreshAll({ ...cfg, emailLookbackDays: 365 }, "acc1");
+  const starts = queries.map((q) => /receivedDateTime ge ([^&\s]+)/.exec(q)?.[1]).filter(Boolean).map((d) => Date.parse(d!));
+  assert.ok(starts.some((t) => Date.now() - t > 360 * 864e5), "reads back a full year");
 });
