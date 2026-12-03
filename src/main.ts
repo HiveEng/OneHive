@@ -569,7 +569,6 @@ async function boot(): Promise<void> {
   });
   setTheme(document.documentElement.classList.contains("dark"));
   applyDensity();
-  $("settingsBtn").onclick = openSettings;
   $("themeBtn").onclick = () => setTheme(!document.documentElement.classList.contains("dark"));
   wire();
   if (isDesktop) {
