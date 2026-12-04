@@ -51,7 +51,8 @@ const graph: Handler = (u, opts) => {
     }) };
   }
   if (u.includes("/me/messages") && u.includes("hasAttachments")) return { value: [{ id: "E2", subject: "Invoice", from: { emailAddress: { name: "Vendor", address: "v@x.com" } }, receivedDateTime: "2026-11-28T00:00:00Z", webLink: "https://outlook/E2",
-    attachments: [{ id: "a1", name: "Invoice.pdf", size: 120000, contentType: "application/pdf", isInline: false }, { id: "a2", name: "logo.png", size: 3000, contentType: "image/png", isInline: true }] }] };
+    attachments: [{ id: "a1", name: "Invoice.pdf", size: 120000, contentType: "application/pdf", isInline: false }, { id: "a2", name: "logo.png", size: 3000, contentType: "image/png", isInline: true },
+      { id: "a3", name: "RE: Site visit", "@odata.type": "#microsoft.graph.itemAttachment", size: 50000, isInline: false }, { id: "a4", name: "Fw_ Minutes.msg", size: 90000, contentType: "application/octet-stream", isInline: false }] }] };
   if (u.includes("/me/messages")) return { value: [{ id: "E1", subject: "Specs", from: { emailAddress: { name: "Eve", address: "eve@c.com" } }, receivedDateTime: "2026-11-30T00:00:00Z", webLink: "https://outlook/E1",
     body: { content: '<a href="https://c.sharepoint.com/:b:/s/Eng/EabcdefghijklmnopqrstuvwXYZ">the specs</a>' } }] };
   if (u.includes("/me/chats")) return { value: [{ id: "C1", topic: null, webUrl: "https://teams/C1", lastMessagePreview: { createdDateTime: "2026-11-29T10:00:00Z" }, members: [{ userId: "ME", displayName: "Me" }, { userId: "U2", displayName: "Dana" }] }] };
@@ -77,7 +78,7 @@ setTokenProvider(async () => "tok");
 
 const cfg: Config = {
   appName: "OneHive", tagline: "", searchPlaceholder: "", clientId: "x", tenantId: "y",
-  emailLookbackDays: 30, maxEmails: 100, scanTeamsChats: true, maxChats: 10, maxSharedByMePermissionChecks: 50, resolveLinksLimit: 50,
+  emailLookbackDays: 30, maxEmails: 100, includeEmailAttachments: true, scanTeamsChats: true, maxChats: 10, maxSharedByMePermissionChecks: 50, resolveLinksLimit: 50,
 };
 
 test("a full refresh finds, matches and merges files from every source", async () => {
@@ -99,6 +100,7 @@ test("a full refresh finds, matches and merges files from every source", async (
   assert.equal(by("Mine.xlsx").location, "My OneDrive › Clients");
   assert.ok(by("Invoice.pdf"));
   assert.ok(!snap.records.some((r) => r.name === "logo.png"), "inline signature images are skipped");
+  assert.ok(!snap.records.some((r) => /Site visit|Minutes\.msg/.test(r.name)), "attached emails are never listed");
   const linkQueries = messageQueries.filter((q) => !q.includes("hasAttachments"));
   assert.equal(linkQueries.length, 3, "the first email scan reads 3 date ranges in parallel");
   assert.equal(messageQueries.filter((q) => q.includes("hasAttachments")).length, 1);
@@ -235,4 +237,14 @@ test("shared by me: only files whose sharing changed are re-checked; a daily ful
   checked.length = 0;
   await refreshAll(cfg, "acc1");
   assert.equal(checked.length, 0);
+});
+
+test("with email attachments off (the default), they aren't scanned or shown, including ones found before", async () => {
+  const { isAttachmentOnly } = await import("../src/collect");
+  handler = graph; messageQueries.length = 0;
+  const snap = await refreshAll({ ...cfg, includeEmailAttachments: false }, "acc1");
+  assert.ok(!messageQueries.some((q) => q.includes("hasAttachments")), "the attachment scan doesn't run");
+  assert.ok(!snap.records.some((r) => r.name === "Invoice.pdf"), "attachments found by earlier scans are dropped");
+  assert.ok(!snap.records.some(isAttachmentOnly));
+  assert.ok(snap.records.some((r) => r.name === "Specs.pdf"), "links to real files in email are still found");
 });

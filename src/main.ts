@@ -1,7 +1,7 @@
 // OneHive UI: summary cards, ribbon filters, the file list, and start-up.
 import { config as cfg, isConfigured } from "./config";
 import { initAuth, signIn, signOut, canSignIn } from "./auth";
-import { refreshAll, resetIncrementalScans, type LaneStatus } from "./collect";
+import { refreshAll, resetIncrementalScans, isAttachmentOnly, type LaneStatus } from "./collect";
 import * as store from "./store";
 import { SOURCES, KIND_LABELS, matchesQuery, personKey } from "./model";
 import { demoSnapshot } from "./demo";
@@ -54,7 +54,9 @@ const VIEWS: [View, string][] = [
 ];
 
 const KIND_LETTER: Record<Kind, string> = { word: "W", excel: "X", powerpoint: "P", pdf: "PDF", onenote: "N", loop: "L", image: "IMG", video: "VID", archive: "ZIP", text: "TXT", folder: "▤", other: "•" };
-const records = (): FileRecord[] => S.snapshot?.records ?? [];
+// Email attachments are hidden unless switched on in Settings (applies straight away, even to saved results).
+let showAttachments = false;
+const records = (): FileRecord[] => (S.snapshot?.records ?? []).filter((r) => showAttachments || !isAttachmentOnly(r));
 
 // ---------- helpers ----------
 function rel(iso: string | null | undefined): string {
@@ -317,6 +319,7 @@ function setTheme(dark: boolean): void {
 // ---------- settings ----------
 function applyDensity(s: UserSettings = loadSettings()): void {
   document.body.classList.toggle("compact", s.density === "compact");
+  showAttachments = s.includeEmailAttachments;
 }
 
 function openSettings(): void {
@@ -341,6 +344,7 @@ function openSettings(): void {
     <section class="set-group">
       <h3>Email</h3>
       <label class="set-row">How far back to look <select id="setEmail">${opts(EMAIL_HISTORY_OPTIONS, cur.emailLookbackDays)}</select></label>
+      <label class="set-check"><input type="checkbox" id="setAttach" ${cur.includeEmailAttachments ? "checked" : ""}> Include email attachments <span class="muted small">(opening one opens the email)</span></label>
       <p class="muted small">Choosing a longer period runs one full email scan to fill the gap; after that, refreshes only read new mail.</p>
     </section>
 
@@ -372,13 +376,15 @@ function openSettings(): void {
     const next: UserSettings = {
       density,
       emailLookbackDays: Number(back.querySelector<HTMLSelectElement>("#setEmail")!.value),
+      includeEmailAttachments: back.querySelector<HTMLInputElement>("#setAttach")!.checked,
       scanTeamsChats: teams.checked,
       maxChats: Number(chats.value),
     };
     saveSettings(next);
     back.remove();
     applyDensity(next);
-    const scanChanged = next.emailLookbackDays !== cur.emailLookbackDays || next.scanTeamsChats !== cur.scanTeamsChats || next.maxChats !== cur.maxChats;
+    if (next.includeEmailAttachments !== cur.includeEmailAttachments) renderAll();
+    const scanChanged = next.emailLookbackDays !== cur.emailLookbackDays || (next.includeEmailAttachments && !cur.includeEmailAttachments) || next.scanTeamsChats !== cur.scanTeamsChats || next.maxChats !== cur.maxChats;
     if (scanChanged && S.mode === "live") {
       const longer = next.emailLookbackDays === 0 ? cur.emailLookbackDays !== 0 : cur.emailLookbackDays !== 0 && next.emailLookbackDays > cur.emailLookbackDays;
       toast(longer ? `Saved. Scanning email: ${emailHistoryLabel(next.emailLookbackDays).toLowerCase()}…` : "Saved. Refreshing…");

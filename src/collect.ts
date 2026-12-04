@@ -384,7 +384,10 @@ async function collectEmail(ctx: Ctx, cfg: Config, report: Report, part: "links"
       const recips = (m.toRecipients || []).map((r: Json) => cleanSender(r.emailAddress)).filter(notMe);
       for (const a of m.attachments || []) {
         if (a.isInline) continue;
+        // Attached emails (forwarded messages, .msg/.eml) and calendar items aren't files: skip them.
+        if (/itemAttachment/i.test(a["@odata.type"] || "") || /^message\/|^text\/calendar/i.test(a.contentType || "")) continue;
         const name: string = a.name || "attachment";
+        if (/\.(msg|eml|ics)$/i.test(name)) continue;
         const isImg = /^image\//i.test(a.contentType || "");
         if (isImg && (a.size || 0) < 40000) continue; // signature logos
         if (/^(winmail\.dat|smime\.p7s)$/i.test(name)) continue;
@@ -558,6 +561,11 @@ async function resolveLinks(ctx: Ctx, cfg: Config, raws: RawRecord[], report: Re
 }
 
 // ---------- Orchestrator ----------
+/** A file known only as an email attachment (clicking it opens the email, not a OneDrive/SharePoint file). */
+export function isAttachmentOnly(r: FileRecord): boolean {
+  return r.key.startsWith("att:") || (r.sources.length > 0 && r.sources.every((s) => s === SOURCES.EMAIL_ATTACHMENT));
+}
+
 export type LaneStatus = Record<string, string>;
 
 export async function refreshAll(
@@ -581,7 +589,7 @@ export async function refreshAll(
     ["withMe", () => collectSharedWithMe(ctx, report("withMe"))],
     ["byMe", () => collectSharedByMe(ctx, cfg, report("byMe"))],
     ["email", () => collectEmail(ctx, cfg, report("email"), "links")],
-    ["attach", () => collectEmail(ctx, cfg, report("attach"), "attachments")],
+    ...(cfg.includeEmailAttachments ? [["attach", () => collectEmail(ctx, cfg, report("attach"), "attachments")] as [string, () => Promise<LaneResult>]] : []),
     ["teams", () => collectTeams(ctx, cfg, report("teams"))],
   ];
   const finished: LaneResult[] = [];
@@ -609,13 +617,16 @@ export async function refreshAll(
 
   let records = mergeRecords(raws);
   const prevKey = store.ns(accountId, "records");
-  const previous = await store.get<FileRecord[]>(prevKey, []);
+  // With email attachments switched off, drop any found earlier too (they'd otherwise be kept as history).
+  const keep = (r: FileRecord) => cfg.includeEmailAttachments || !isAttachmentOnly(r);
+  const previous = (await store.get<FileRecord[]>(prevKey, [])).filter(keep);
   if (withMe.ok) records = carryGone(previous, records);
   else { // keep known gone items, but don't mark new ones when the scan was incomplete
     const have = new Set(records.map((r) => r.key));
     records = records.concat(previous.filter((p) => p.gone && !have.has(p.key)));
   }
 
+  records = records.filter(keep);
   const snapshot: Snapshot = { records, warnings, refreshedAt: new Date().toISOString(), me: meInfo };
   await store.set(prevKey, records);
   await store.set(store.ns(accountId, "snapshot"), snapshot);

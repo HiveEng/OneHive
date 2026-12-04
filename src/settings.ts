@@ -4,6 +4,8 @@ import { config, type Config } from "./config";
 export interface UserSettings {
   /** How far back to read email. 0 = all mail. */
   emailLookbackDays: number;
+  /** Also list files attached to emails. */
+  includeEmailAttachments: boolean;
   scanTeamsChats: boolean;
   /** How many of the most recent Teams chats to check. */
   maxChats: number;
@@ -27,7 +29,7 @@ export const CHAT_OPTIONS: [number, string][] = [
 ];
 
 export function defaults(): UserSettings {
-  return { emailLookbackDays: config.emailLookbackDays, scanTeamsChats: config.scanTeamsChats, maxChats: config.maxChats, density: "comfortable" };
+  return { emailLookbackDays: config.emailLookbackDays, includeEmailAttachments: config.includeEmailAttachments, scanTeamsChats: config.scanTeamsChats, maxChats: config.maxChats, density: "comfortable" };
 }
 
 export function loadSettings(storage: Pick<Storage, "getItem"> | null = globalThis.localStorage ?? null): UserSettings {
@@ -37,6 +39,7 @@ export function loadSettings(storage: Pick<Storage, "getItem"> | null = globalTh
     if (!s) return d;
     return {
       emailLookbackDays: typeof s.emailLookbackDays === "number" && s.emailLookbackDays >= 0 ? s.emailLookbackDays : d.emailLookbackDays,
+      includeEmailAttachments: typeof s.includeEmailAttachments === "boolean" ? s.includeEmailAttachments : d.includeEmailAttachments,
       scanTeamsChats: typeof s.scanTeamsChats === "boolean" ? s.scanTeamsChats : d.scanTeamsChats,
       maxChats: typeof s.maxChats === "number" && s.maxChats > 0 ? s.maxChats : d.maxChats,
       density: s.density === "compact" ? "compact" : "comfortable",
@@ -52,7 +55,7 @@ export function saveSettings(s: UserSettings, storage: Pick<Storage, "setItem"> 
 
 /** config.ts with the user's choices applied: what the collectors actually use. */
 export function effectiveConfig(s: UserSettings = loadSettings()): Config {
-  return { ...config, emailLookbackDays: s.emailLookbackDays, scanTeamsChats: s.scanTeamsChats, maxChats: s.maxChats };
+  return { ...config, emailLookbackDays: s.emailLookbackDays, includeEmailAttachments: s.includeEmailAttachments, scanTeamsChats: s.scanTeamsChats, maxChats: s.maxChats };
 }
 
 /** Plain-words description of the email setting. */

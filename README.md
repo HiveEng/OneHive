@@ -6,7 +6,7 @@ One place to find **every file shared with you** and **every file you've shared*
 |---|---|
 | OneDrive & SharePoint | Files and folders explicitly shared with you (via Microsoft Search) |
 | Your OneDrive | Everything you've shared, plus **who can open it** (anyone-with-the-link and org-wide links are flagged) |
-| Outlook | OneDrive/SharePoint links in email (both directions) and real attachments (logos and signature images are skipped) |
+| Outlook | OneDrive/SharePoint links in email (both directions). Optionally, files attached to emails (Settings); attached emails themselves are never listed |
 | Teams chats | Files attached to chats and SharePoint links pasted into chats |
 
 The same file showing up in several places (shared + emailed + posted in Teams) is merged into **one row**, which lists everywhere it was mentioned.
@@ -76,7 +76,7 @@ Settings (app name, Entra IDs, scan limits) are in `src/config.ts`.
 - **Group by** date, person, where it came from, or file type. **Filter** by person, type and time range.
 - **☆ Pin** keeps important files at the top. **✎ Note** adds a private note (it's searchable).
 - **Export CSV** downloads whatever you're currently looking at.
-- **Settings** (account menu, top right): list layout (**Comfortable** or **Compact**, one line per file), how far back to read email (3 months to **All mail**, the default), and whether and how many Teams chats to check. Choosing a longer email period runs one full scan to fill the gap; after that, refreshes only read new mail.
+- **Settings** (account menu, top right): list layout (**Comfortable** or **Compact**, one line per file), how far back to read email (3 months to **All mail**, the default), whether to include email attachments (off by default, so only real OneDrive/SharePoint files are listed), and whether and how many Teams chats to check. Choosing a longer email period runs one full scan to fill the gap; after that, refreshes only read new mail.
 - **Rescan everything** (account menu): forget the email/Teams scan history and read it all again.
 - **Light / dark theme:** use the moon/sun button in the top bar. Your choice is remembered; the first time, OneHive follows your Windows setting.
 

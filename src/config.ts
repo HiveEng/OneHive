@@ -11,6 +11,8 @@ export interface Config {
   emailLookbackDays: number;
   /** Safety cap on messages read in the first full scan (later scans only read new mail). */
   maxEmails: number;
+  /** Also list files attached to emails (opening one opens the email). Off: only real OneDrive/SharePoint files. */
+  includeEmailAttachments: boolean;
   /** Look for files and links shared in Teams chats. (Users can change this in Settings.) */
   scanTeamsChats: boolean;
   /** Most recent chats to scan. (Users can change this in Settings.) */
@@ -29,6 +31,7 @@ export const config: Config = {
   tenantId: "2cc319ea-c91f-4964-92a2-807a20ffe7b6",
   emailLookbackDays: 0,
   maxEmails: 25000,
+  includeEmailAttachments: false,
   scanTeamsChats: true,
   maxChats: 60,
   maxSharedByMePermissionChecks: 400,
