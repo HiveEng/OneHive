@@ -222,6 +222,20 @@ export function recordKey(r: RawRecord): string {
   return `url:${normUrl(r.url)}`;
 }
 
+/** Merge people lists: the same person given once by email and once by name only counts once. */
+export function mergePeople(list: Person[]): Person[] {
+  const out: Person[] = [];
+  for (const p of list) {
+    if (!p || (!p.name && !p.email)) continue;
+    const email = (p.email || "").toLowerCase();
+    const name = (p.name || "").trim().toLowerCase();
+    const same = out.find((o) => (email && o.email.toLowerCase() === email) || (name && o.name.trim().toLowerCase() === name));
+    if (same) { if (!same.email && p.email) same.email = p.email; if (!same.name && p.name) same.name = p.name; }
+    else out.push({ name: p.name || "", email: p.email || "" });
+  }
+  return out;
+}
+
 function uniqBy<T>(list: T[], keyFn: (x: T) => string): T[] {
   const seen = new Set<string>(); const out: T[] = [];
   for (const x of list) { const k = keyFn(x); if (!k || seen.has(k)) continue; seen.add(k); out.push(x); }
@@ -248,7 +262,7 @@ export function mergeRecords(raws: RawRecord[]): FileRecord[] {
         driveId: r.driveId || "", itemId: r.itemId || "",
         url: r.url, name: r.name || nameFromUrl(r.url),
         direction: r.direction,
-        people: uniqBy(r.people || [], personKey),
+        people: mergePeople(r.people || []),
         date: r.date || null,
         sources: r.source ? [r.source] : [],
         contexts: r.context ? [r.context] : [],
@@ -262,7 +276,7 @@ export function mergeRecords(raws: RawRecord[]): FileRecord[] {
     }
     existing.name = betterName(existing.name, r.name);
     if (existing.direction !== r.direction && existing.direction !== "both") existing.direction = "both";
-    existing.people = uniqBy([...existing.people, ...(r.people || [])], personKey);
+    existing.people = mergePeople([...existing.people, ...(r.people || [])]);
     if (r.date && (!existing.date || r.date > existing.date)) existing.date = r.date;
     if (r.source && !existing.sources.includes(r.source)) existing.sources.push(r.source);
     if (r.context) existing.contexts = uniqBy<Context>([...existing.contexts, r.context], (c) => `${c.type}|${c.title}|${c.date}`);

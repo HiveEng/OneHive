@@ -2,7 +2,7 @@
 import { gfetch, pages, batchGet, searchDriveItems, encodeShareUrl, GraphError, type Json } from "./graph";
 import * as store from "./store";
 import {
-  SOURCES, extractFileLinks, nameFromUrl, parseSharedWithDetails, describePermission,
+  SOURCES, extractFileLinks, isFileLink, nameFromUrl, parseSharedWithDetails, describePermission,
   mergeRecords, carryGone, normUrl,
 } from "./model";
 import type { Config } from "./config";
@@ -102,6 +102,9 @@ async function collectSharedWithMe(ctx: Ctx, report: Report): Promise<LaneResult
       const m = /drives\/([^/]+)\/items\/([^/?]+)/i.exec(ref.id || "");
       const url: string | undefined = ref.webUrl || ls.sharingReference?.webUrl;
       if (!url) continue;
+      // Only real OneDrive/SharePoint files: this feed also includes emails and pages shared by email.
+      if (!m && !isFileLink(url)) continue;
+      if (/^(email|message|spsite|web)/i.test(vis.type || "")) continue;
       out.push({
         driveId: m?.[1], itemId: m?.[2], url,
         name: vis.title || nameFromUrl(url),
@@ -166,17 +169,24 @@ async function collectSharedByMe(ctx: Ctx, cfg: Config, report: Report): Promise
   let url: string | null = state.link || startUrl;
   let scanned = 0;
   const recheck = new Set<string>(); // files whose sharing (may have) changed since the last scan
+  // OneDrive flags files whose sharing changed (deltashowsharingchanges), so only those get re-checked.
+  // It only accepts that together with deltashowremovedasdeleted + deltatraversepermissiongaps.
+  // If it ever refuses, fall back to plain change tracking and a full access check.
+  const SHARING_PREFER = "hierarchicalsharing, deltashowremovedasdeleted, deltatraversepermissiongaps, deltashowsharingchanges";
+  let sharingMarkers = true;
+  let failed = false;
   for (let guard = 0; url && guard < 5000; guard++) {
     let j: Json;
     try {
-      // deltashowsharingchanges: OneDrive marks files whose sharing changed, so only those get re-checked.
-      j = await gfetch(url, { headers: { Prefer: "hierarchicalsharing, deltashowsharingchanges" } });
+      j = await gfetch(url, { headers: { Prefer: sharingMarkers ? SHARING_PREFER : "hierarchicalsharing" } });
     } catch (e) {
       if (statusOf(e) === 410 && url !== startUrl) { // delta token expired: full resync
         state = { driveId: ctx.myDriveId, link: null, items: {} }; url = startUrl; continue;
       }
+      if (statusOf(e) === 400 && sharingMarkers && /prefer/i.test(errMsg(e))) { sharingMarkers = false; continue; }
       warn(warnings, "Your OneDrive", e);
-      return { records: [], warnings, ok: false };
+      failed = true; // keep showing what was found last time
+      break;
     }
     for (const it of j.value || []) {
       scanned++;
@@ -207,14 +217,15 @@ async function collectSharedByMe(ctx: Ctx, cfg: Config, report: Report): Promise
   // re-check once a day as a safety net. Lookups go 20 per batch, 4 batches at a time.
   const items = state.items;
   const now = Date.now();
-  const fullCheck = !state.lastFullCheck || now - Date.parse(state.lastFullCheck) > FULL_CHECK_EVERY_MS;
+  const fullCheck = !sharingMarkers || !state.lastFullCheck || now - Date.parse(state.lastFullCheck) > FULL_CHECK_EVERY_MS;
   for (const x of Object.values(items)) if (!x.checkedAt) recheck.add(x.id);
   const byRecent = Object.values(items)
     .sort((a, b) => String(b.sharedDateTime || b.lastModifiedDateTime).localeCompare(String(a.sharedDateTime || a.lastModifiedDateTime)))
     .map((x) => x.id);
   const toCheck = (fullCheck ? [...new Set([...recheck, ...byRecent])] : [...recheck].filter((id) => items[id]))
     .slice(0, cfg.maxSharedByMePermissionChecks);
-  if (!toCheck.length) report("Sharing unchanged since last check");
+  if (failed) { /* don't check or save anything; show the saved list */ }
+  else if (!toCheck.length) report("Sharing unchanged since last check");
   else {
     try {
       const res = await batchGet(
@@ -237,7 +248,7 @@ async function collectSharedByMe(ctx: Ctx, cfg: Config, report: Report): Promise
       if (fullCheck) state.lastFullCheck = stamp;
     } catch (e) { warn(warnings, "Sharing permissions", e); }
   }
-  await store.set(key, state);
+  if (!failed) await store.set(key, state);
 
   const records: RawRecord[] = Object.values(items).map((x) => ({
     driveId: ctx.myDriveId, itemId: x.id, url: x.webUrl, name: x.name,
@@ -561,6 +572,15 @@ async function resolveLinks(ctx: Ctx, cfg: Config, raws: RawRecord[], report: Re
 }
 
 // ---------- Orchestrator ----------
+/** Drop SharePoint pages (not files) and remove you from the "who" lists of your own files. */
+export function tidyRecords(records: FileRecord[], me: { name: string }, myEmails: (string | undefined)[]): FileRecord[] {
+  const emails = new Set(myEmails.filter(Boolean).map((e) => e!.toLowerCase()));
+  const myName = (me.name || "").trim().toLowerCase();
+  return records
+    .filter((r) => !/\.aspx$/i.test(r.name))
+    .map((r) => ({ ...r, people: r.people.filter((p) => !(p.email && emails.has(p.email.toLowerCase())) && !(myName && p.name.trim().toLowerCase() === myName)) }));
+}
+
 /** A file known only as an email attachment (clicking it opens the email, not a OneDrive/SharePoint file). */
 export function isAttachmentOnly(r: FileRecord): boolean {
   return r.key.startsWith("att:") || (r.sources.length > 0 && r.sources.every((s) => s === SOURCES.EMAIL_ATTACHMENT));
@@ -626,7 +646,7 @@ export async function refreshAll(
     records = records.concat(previous.filter((p) => p.gone && !have.has(p.key)));
   }
 
-  records = records.filter(keep);
+  records = tidyRecords(records.filter(keep), meInfo, [me.mail, me.userPrincipalName]);
   const snapshot: Snapshot = { records, warnings, refreshedAt: new Date().toISOString(), me: meInfo };
   await store.set(prevKey, records);
   await store.set(store.ns(accountId, "snapshot"), snapshot);

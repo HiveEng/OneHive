@@ -71,3 +71,14 @@ test("gone-missing: unshared files are kept and flagged; email-only files are ke
   assert.equal(out[0].goneSince, "2026-12-01T00:00:00Z");
   assert.ok(!out[1].gone);
 });
+
+test("the same person given by email and by name only is listed once", () => {
+  const people = m.mergePeople([
+    { name: "Lauren Daigle, B.Sc.Eng., EIT", email: "" },
+    { name: "Lauren Daigle, B.Sc.Eng., EIT", email: "lauren@c.com" },
+    { name: "", email: "LAUREN@c.com" },
+    { name: "Steve Schaller", email: "" },
+  ]);
+  assert.equal(people.length, 2);
+  assert.equal(people[0].email, "lauren@c.com", "the email is kept when one source has it");
+});

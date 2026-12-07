@@ -71,6 +71,11 @@ globalThis.fetch = (async (url: string | URL, opts: RequestInit = {}) => {
       return J({ error: { code: "InefficientFilter", message: "The restriction or sort order is too complex for this operation." } }, 400);
     }
   }
+  // Real OneDrive rule: deltashowsharingchanges needs deltashowremovedasdeleted + deltatraversepermissiongaps.
+  const prefer = String((opts.headers as Record<string, string> | undefined)?.Prefer ?? "");
+  if (u.includes("/drive/root/delta") && prefer.includes("deltashowsharingchanges") && !(prefer.includes("deltashowremovedasdeleted") && prefer.includes("deltatraversepermissiongaps"))) {
+    return J({ error: { code: "invalidRequest", message: "Must also prefer deltashowremovedasdeleted and deltatraversepermissiongaps when preferring deltashowsharingchanges for a user request." } }, 400);
+  }
   const r = handler(u, opts);
   return Array.isArray(r) ? J(r[0], r[1] as number) : J(r);
 }) as typeof fetch;
@@ -247,4 +252,51 @@ test("with email attachments off (the default), they aren't scanned or shown, in
   assert.ok(!snap.records.some((r) => r.name === "Invoice.pdf"), "attachments found by earlier scans are dropped");
   assert.ok(!snap.records.some(isAttachmentOnly));
   assert.ok(snap.records.some((r) => r.name === "Specs.pdf"), "links to real files in email are still found");
+});
+
+test("if OneDrive refuses the sharing-change markers, the scan falls back instead of failing", async () => {
+  const checked: string[] = [];
+  handler = (u, opts) => {
+    const prefer = String((opts.headers as Record<string, string> | undefined)?.Prefer ?? "");
+    if (u.includes("/me/drive/root/delta") && prefer.includes("deltashowsharingchanges")) return [{ error: { code: "invalidRequest", message: "Unsupported prefer header" } }, 400];
+    if (u.includes("/me/drive/root/delta")) return { value: [], "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=fb" };
+    if (u.endsWith("/$batch")) for (const r of JSON.parse(String(opts.body)).requests) if (r.url.includes("/permissions")) checked.push(r.url);
+    return graph(u, opts);
+  };
+  const snap = await refreshAll(cfg, "acc1");
+  assert.ok(!snap.warnings.some((w) => w.includes("OneDrive")), "no error shown");
+  assert.ok(checked.length > 0, "without change markers, every shared file is checked");
+  assert.ok(snap.records.some((r) => r.name === "Mine.xlsx"));
+});
+
+test("if the OneDrive scan fails outright, the files found last time stay listed", async () => {
+  handler = (u, opts) => u.includes("/me/drive/root/delta") ? [{ error: { code: "serviceNotAvailable", message: "down" } }, 500] : graph(u, opts);
+  const snap = await refreshAll(cfg, "acc1");
+  assert.ok(snap.warnings.some((w) => w.includes("Your OneDrive")));
+  assert.ok(snap.records.some((r) => r.name === "Mine.xlsx"), "shared-by-me files are kept");
+});
+
+test("emails and pages from the 'recently shared' feed are ignored; only files are kept", async () => {
+  handler = (u, opts) => {
+    if (u.includes("/insights/shared")) return { value: [
+      { resourceReference: { webUrl: "https://outlook.office365.com/owa/?ItemID=AAA", id: "messages/AAA" }, resourceVisualization: { title: "Re: A.C.R.E.S", type: "Email" }, lastShared: { sharedBy: { displayName: "Andi", address: "andi@c.com" }, sharingSubject: "Fw: Holiday Hours", sharingType: "Email" } },
+      { resourceReference: { webUrl: "https://c.sharepoint.com/sites/HQ/SitePages/Home.aspx" }, resourceVisualization: { title: "Home.aspx", type: "spsite" }, lastShared: { sharedBy: { displayName: "Andi", address: "andi@c.com" } } },
+      { resourceReference: { webUrl: "https://c.sharepoint.com/sites/Eng/Shared Documents/Calc.xlsx", id: "drives/ENG/items/C1" }, resourceVisualization: { title: "Calc.xlsx", type: "Excel" }, lastShared: { sharedBy: { displayName: "Andi", address: "andi@c.com" }, sharedDateTime: "2026-12-01T00:00:00Z" } },
+    ] };
+    return graph(u, opts);
+  };
+  const snap = await refreshAll(cfg, "acc1");
+  assert.ok(!snap.records.some((r) => /A\.C\.R\.E\.S|Home\.aspx/.test(r.name)));
+  assert.ok(snap.records.some((r) => r.name === "Calc.xlsx"));
+});
+
+test("you're not listed among the people on your own files, and SharePoint pages are dropped", async () => {
+  const { tidyRecords } = await import("../src/collect");
+  const rec = (name: string, people: { name: string; email: string }[]) => ({ key: name, driveId: "", itemId: "", url: "u", name, direction: "both" as const, people, date: null, sources: [], contexts: [], location: "", isFolder: false, access: [], kind: "other" as const });
+  const out = tidyRecords([
+    rec("Annual Staff Project Predictions.xlsm", [{ name: "Sean O'Brien, P.Eng.", email: "" }, { name: "Bryan Gallant", email: "" }, { name: "", email: "sean.obrien@hiveeng.ca" }]),
+    rec("Home.aspx", []),
+  ], { name: "Sean O'Brien, P.Eng." }, ["sean.obrien@hiveeng.ca"]);
+  assert.equal(out.length, 1);
+  assert.deepEqual(out[0].people.map((p) => p.name), ["Bryan Gallant"]);
 });
