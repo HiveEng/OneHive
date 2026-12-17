@@ -71,6 +71,7 @@ Settings (app name, Entra IDs, scan limits) are in `src/config.ts`.
 
 ## Using it
 
+- **Click OneHive** (top left) to go home: back to Everything, with search and filters cleared.
 - **`/`** jumps to search. Search matches file names, people, email subjects, chat names, locations and your notes. Use several words to narrow results (`priya budget`).
 - **Category** (ribbon dropdown, or click a summary tile): Everything · Shared with me · Shared by me · Email · Teams · Pinned · Open links · Gone missing.
 - **Group by** date, person, where it came from, or file type. **Filter** by person, type and time range.

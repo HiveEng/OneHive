@@ -533,11 +533,15 @@ function wire(): void {
   bind("fRange", (v) => (S.range = v));
   bind("fGroup", (v) => (S.group = v as Group), true);
   bind("fSort", (v) => (S.sort = v as Sort), true);
-  $("clearFilters").onclick = () => {
-    Object.assign(S, { person: "", kind: "", range: "", q: "", view: "all" });
+  /** Back to the start: Everything, no search or filters, scrolled to the top. Group by / sort are kept. */
+  const goHome = () => {
+    Object.assign(S, { person: "", kind: "", range: "", q: "", view: "all", limit: 200, editing: null });
     q.value = ""; $<HTMLSelectElement>("fRange").value = "";
-    renderFilterOptions(); renderCategories(); renderTiles(); renderList(); toast("Filters cleared");
+    renderFilterOptions(); renderCategories(); renderTiles(); renderList();
+    $("main").scrollTo({ top: 0, behavior: "smooth" });
   };
+  $("clearFilters").onclick = () => { goHome(); toast("Filters cleared"); };
+  $("homeBtn").onclick = () => { if (S.mode) goHome(); };
   $("refreshBtn").onclick = () => void refresh();
   $("exportBtn").onclick = exportCsv;
   $("list").addEventListener("click", async (e) => {
